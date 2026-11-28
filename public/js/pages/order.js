@@ -54,7 +54,7 @@ export function renderOrder(el, id) {
   const left = $('#left', el), hint = $('#liveHint', el);
   let fleet = []; // سواقين الشركة (لو الحساب شركة): بنختار منهم مين هيستلم الشحنة
   if (role === 'driver' && state.profile.accountType === 'company') api('fleet/list').then((r) => { fleet = r.drivers; if (order) paint(order); }).catch(() => {});
-  let tripTimer, codeInfo, offerSort = 'price', map = null, order = null, truck = null, poller = null, lastVersion = null, watchId = null, lastSent = 0, getStars = () => 0;
+  let tripTimer, codeInfo, offerSort = 'price', map = null, mapOff = false, order = null, truck = null, poller = null, lastVersion = null, watchId = null, lastSent = 0, getStars = () => 0;
 
   let ab = null; // [نقطة الاستلام، نقطة التسليم]
   const truckTo = (lat, lng) => {
@@ -62,16 +62,19 @@ export function renderOrder(el, id) {
     if (!truck) { truck = L.marker([lat, lng], { icon: pinIcon('truck'), zIndexOffset: 1000 }).addTo(map); if (ab) map.fitBounds([ab[0], ab[1], [lat, lng]], { padding: [50, 50] }); } else truck.setLatLng([lat, lng]);
   };
   function drawMap(o) {
-    if (map) return;
-    map = createMap($('#map', el), { center: [o.pickup.lat, o.pickup.lng], zoom: 12 });
+    if (map || mapOff) return;
     const a = [o.pickup.lat, o.pickup.lng], b = [o.dropoff.lat, o.dropoff.lng]; ab = [a, b];
-    L.marker(a, { icon: pinIcon('a') }).addTo(map).bindTooltip(t('order.pickup'), { permanent: true, direction: 'top', offset: [0, -42], className: 'pin-tip' });
-    L.marker(b, { icon: pinIcon('b') }).addTo(map).bindTooltip(t('order.dropoff'), { permanent: true, direction: 'top', offset: [0, -42], className: 'pin-tip' });
-    map.fitBounds([a, b], { padding: [50, 50] });
     const info = $('#routeInfo', el);
     const paint = (r) => render(info, html`<div class="legend"><span><i class="dot dot-a"></i>${t('order.pickup')}</span><span><i class="dot dot-b"></i>${t('order.dropoff')}</span><span>🚚 ${t('map.driver')}</span></div>
       ${r ? html`<div class="route-chip"><b>${r.km.toFixed(1)} ${t('map.km')}</b> · ${t('map.about')} <b>${r.min} ${t('map.min')}</b></div>` : ''}
       <div class="row wrap map-btns"><a class="btn ghost sm" target="_blank" rel="noopener" href="${gmapsLink(a[0], a[1])}">${t('map.navPickup')}</a><a class="btn ghost sm" target="_blank" rel="noopener" href="${gmapsLink(b[0], b[1])}">${t('map.navDropoff')}</a></div>`);
+    if (!window.L?.map) { // ملف الخريطة (Leaflet) ماتحمّلش: بنعرض بيانات الرحلة وأزرار الملاحة (جوجل ماب) من غير الخريطة بدل ما الصفحة كلها تتعطّل
+      mapOff = true; const m = $('#map', el); if (m) m.textContent = t('map.unavailable'); paint(null); return;
+    }
+    map = createMap($('#map', el), { center: [o.pickup.lat, o.pickup.lng], zoom: 12 });
+    L.marker(a, { icon: pinIcon('a') }).addTo(map).bindTooltip(t('order.pickup'), { permanent: true, direction: 'top', offset: [0, -42], className: 'pin-tip' });
+    L.marker(b, { icon: pinIcon('b') }).addTo(map).bindTooltip(t('order.dropoff'), { permanent: true, direction: 'top', offset: [0, -42], className: 'pin-tip' });
+    map.fitBounds([a, b], { padding: [50, 50] });
     paint(null);
     drawRoute(map, a, b).then(paint); // المسار الفعلي على الطرق + المسافة والزمن
   }

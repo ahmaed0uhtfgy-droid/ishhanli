@@ -584,6 +584,7 @@ const ROWS = [
   ['notif.enablePush', 'فعّل إشعارات الجهاز', 'Enable device notifications'],
   ['nav.fees', 'رسوم المنصة', 'Platform fees'],
   ['fees.title', 'رسوم المنصة', 'Platform fees'],
+  ['map.unavailable', 'الخريطة مش متاحة دلوقتي. باقي بيانات الطلب وأزرار الملاحة شغّالة.', 'The map is unavailable right now. The rest of the order details and navigation buttons still work.'],
   ['cf.title', 'رسوم الشركة', 'Company fee'],
   ['pt.title', 'المتاجر المرتبطة', 'Linked stores'],
   ['pt.hint', 'متاجر على مواقع شريكة اختاروا شركتكم. وافقوا على اللي بتشتغلوا معاه؛ بعد الموافقة طلباته بتتسجّل عليكم وبتتحسب في عدّاد رسوم الشركة.', 'Stores on partner sites picked your company. Accept the ones you work with; after acceptance their orders are recorded on you and count toward your company fee counter.'],

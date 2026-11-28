@@ -31,7 +31,7 @@ const loadLeaflet = () => window.L?.map ? Promise.resolve() : // window.L?.map �
 const lazy = (load, name, map = false) => (...args) => {
   let inner = null, dead = false;
   if (args[0] instanceof Element) render(args[0], spinner());
-  Promise.all([load(), map ? loadLeaflet() : null]).then(([m]) => { if (!dead) inner = m[name](...args); }).catch((e) => {
+  Promise.all([load(), map === 'optional' ? loadLeaflet().catch(() => null) : map ? loadLeaflet() : null]).then(([m]) => { if (!dead) inner = m[name](...args); }).catch((e) => {
     console.error(e);
     if (!dead && args[0] instanceof Element) { render(args[0], html`<div class="auth card stack"><p>${failText(e)}</p><button class="btn primary" id="retryPage">${t('common.retry')}</button></div>`); args[0].querySelector('#retryPage')?.addEventListener('click', () => window.dispatchEvent(new Event('app:refresh'))); }
   });
@@ -39,12 +39,12 @@ const lazy = (load, name, map = false) => (...args) => {
 };
 const renderCustomerHome = lazy(() => import('./pages/customer.js'), 'renderCustomerHome'); // «طلباتي» قايمة بس: مفيش خريطة، فمبنستناش Leaflet (≈150KB) قبل الرسم
 const renderNewOrder = lazy(() => import('./pages/customer.js'), 'renderNewOrder', true);
-const renderOrder = lazy(() => import('./pages/order.js'), 'renderOrder', true);
+const renderOrder = lazy(() => import('./pages/order.js'), 'renderOrder', 'optional'); // الخريطة اختيارية هنا: لو ماتحمّلتش الصفحة بتشتغل من غير خريطة
 const renderReceipt = lazy(() => import('./pages/receipt.js'), 'renderReceipt');
 const renderDriver = lazy(() => import('./pages/driver.js'), 'renderDriver'); // صفحات السواق (الطلبات المتاحة/شغلي) مابتستخدمش Leaflet: كانت معلّمة «خريطة» بالغلط فلو ملف الخريطة فشل تتعطّل كلها
 const renderAdmin = lazy(() => import('./pages/admin.js'), 'renderAdmin');
 const renderAccount = lazy(() => import('./pages/account.js'), 'renderAccount', true);
-const renderTrack = lazy(() => import('./pages/track.js'), 'renderTrack', true);
+const renderTrack = lazy(() => import('./pages/track.js'), 'renderTrack', 'optional');
 const renderDriverDash = lazy(() => import('./pages/driver-dash.js'), 'renderDriverDash');
 const renderLegal = lazy(() => import('./pages/legal.js'), 'renderLegal');
 const renderRules = lazy(() => import('./pages/rules.js'), 'renderRules');

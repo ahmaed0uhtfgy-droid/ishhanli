@@ -22,7 +22,8 @@ export function renderTrack(view, token) {
     render(box, html`<div class="card stack"><div class="row"><b class="grow">${t('status.' + r.status)}</b>${r.driver ? html`<span class="muted">${r.driver}${r.vehicleType ? ' · ' + (t('vehicle.' + r.vehicleType) === 'vehicle.' + r.vehicleType ? r.vehicleType : t('vehicle.' + r.vehicleType)) : ''}</span>` : ''}</div>
       <div class="steps-bar">${STEPS.map((s, k) => html`<div class="${k < i ? 'done' : k === i ? 'on' : ''}">${t('step.' + s)}</div>`)}</div>
       <p class="muted small">${r.location ? t('track.approx') : t('track.noLoc')}</p></div><div id="tmap" class="map tall"></div>`);
-    if (r.dropoff || r.location) {
+    if ((r.dropoff || r.location) && !window.L?.map) { const tm = box.querySelector('#tmap'); if (tm) tm.textContent = t('map.unavailable'); } // الخريطة مش متاحة: باقي بيانات التتبّع شغّالة
+    else if (r.dropoff || r.location) {
       const c = r.location || r.dropoff; map = createMap(box.querySelector('#tmap'), { center: [c.lat, c.lng], zoom: 13 });
       if (r.dropoff) dst = L.marker([r.dropoff.lat, r.dropoff.lng], { icon: pinIcon('b') }).addTo(map);
       if (r.location) { truck = L.marker([r.location.lat, r.location.lng], { icon: pinIcon('truck') }).addTo(map); if (r.dropoff) map.fitBounds([[r.location.lat, r.location.lng], [r.dropoff.lat, r.dropoff.lng]], { padding: [50, 50] }); }
