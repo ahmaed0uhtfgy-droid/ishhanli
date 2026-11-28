@@ -1100,6 +1100,19 @@ console.log('\n— الإلغاء برسوم والبلاغات والطوارئ
   check('الإحالة ظاهرة في القائمة ومصروفة', ar.rows.some((r) => r.uid === 'refC' && r.status === 'rewarded' && r.referredBy === 'refA'));
   check('إجمالي المدفوع صح', ar.paid.referrer >= 50 && ar.paid.referred >= 20);
 
+  // 5ب) إعفاء الداعي (سواق) من الرسوم: مبلغ ثابت من الأدمن بعد أول طلب مكتمل للمدعو + سقف شهري
+  FS.patch('users/drv3', { referral_code: 'DRV3WAIV' });
+  settings({ autoApproveCustomers: true, referralEnabled: true, referralBonusReferrer: 0, referralBonusReferred: 0, referralWaiver: 30, referralWaiverCap: 40 });
+  const cr0 = U('drv3').dc_credit || 0;
+  await regOk('refW1', { role: 'customer', name: 'مدعو أول', phone: '01090000004', nationalId: '29001019000404' }, { referral: 'DRV3WAIV' });
+  await regOk('refW2', { role: 'customer', name: 'مدعو تاني', phone: '01090000005', nationalId: '29001019000505' }, { referral: 'DRV3WAIV' });
+  await runOrder('refW1');
+  check('إعفاء الداعي (سواق) اتصرف: رصيد dc +30', (U('drv3').dc_credit || 0) === cr0 + 30 && FS.get('referrals/refW1')?.waiver === 30);
+  await runOrder('refW2');
+  check('السقف الشهري: التاني بس 10 (40 - 30)', (U('drv3').dc_credit || 0) === cr0 + 40 && FS.get('referrals/refW2')?.waiver === 10);
+  const mine = await ok('دعواتي (الداعي)', call('drv3', 'referral/mine'));
+  check('دعواتي: 2 سجّلوا و2 كمّلوا وإعفاء 40', mine.invited === 2 && mine.completed === 2 && mine.waiver === 40);
+
   // 6) الإحالة الذاتية مرفوضة (نفس المستخدم) + رجوع الإعدادات لأصلها
   settings({});
 }

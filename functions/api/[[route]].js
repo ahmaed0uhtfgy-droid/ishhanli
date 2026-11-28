@@ -407,10 +407,21 @@ async function rewardReferral(c, uid, orderId) {
   const s = await loadSettings(c.env);
   const bR = Math.max(0, Math.floor(Number(s.referralBonusReferrer) || 0));
   const bD = Math.max(0, Math.floor(Number(s.referralBonusReferred) || 0));
-  if (!s.referralEnabled || (bR <= 0 && bD <= 0)) return;
+  const W0 = Math.max(0, Math.floor(Number(s.referralWaiver) || 0)), cap = Math.max(0, Math.floor(Number(s.referralWaiverCap) || 0));
+  if (!s.referralEnabled || (bR <= 0 && bD <= 0 && W0 <= 0)) return;
   const ref = await F.get(c.env, `referrals/${uid}`);
   if (!ref || ref.status !== 'pending') return;
-  const writes = [F.patch(`referrals/${uid}`, { status: 'rewarded', rewarded_at: now(), order_id: orderId, bonus_referrer: bR, bonus_referred: bD }, ref._ut)];
+  // إعفاء الداعي من الرسوم (سواق/شركة): رصيد إعفاء بمبلغ ثابت من الأدمن، بسقف شهري. شركة + رسوم الشركات شغّالة = cf_credit، غير كده سواق = dc_credit (بيتخصم من المستحق عند السداد)
+  let W = 0, rr = null; const ym = new Date().toISOString().slice(0, 7);
+  if (W0 > 0 && ref.referrer) {
+    rr = await F.get(c.env, `users/${ref.referrer}`);
+    if (rr && rr.role === 'driver') { const used = rr.ref_waive_m === ym ? rr.ref_waive_amt || 0 : 0; W = cap > 0 ? Math.max(0, Math.min(W0, cap - used)) : W0; }
+  }
+  const writes = [F.patch(`referrals/${uid}`, { status: 'rewarded', rewarded_at: now(), order_id: orderId, bonus_referrer: bR, bonus_referred: bD, waiver: W }, ref._ut)];
+  if (W > 0) {
+    const used = rr.ref_waive_m === ym ? rr.ref_waive_amt || 0 : 0, field = rr.account_type === 'company' && cfOn(s) ? 'cf_credit' : 'dc_credit';
+    writes.push(F.inc(`users/${ref.referrer}`, { [field]: W }, { ref_waive_m: ym, ref_waive_amt: used + W, updated_at: now() }, rr._ut));
+  }
   if (bR > 0 && ref.referrer) { writes.push(walletCredit(ref.referrer, bR), walletTx({ uid: ref.referrer, type: 'referral', amount: bR, orderId })); }
   if (bD > 0) { writes.push(walletCredit(uid, bD), walletTx({ uid, type: 'referral_bonus', amount: bD, orderId })); }
   await F.run(c.env, writes);
@@ -1530,21 +1541,26 @@ const ROUTES = {
   },
 
   // ---------- الإحالة والحوافز: قائمة الإحالات + ملخص ----------
+  async 'referral/mine'(c) { // «دعواتي»: كام واحد سجّل بكودي، كام كمّل أول طلب، وكام اتكسب (محفظة/إعفاء)
+    await need(c, ['customer', 'driver']);
+    const rows = await F.query(c.env, 'referrals', { eq: { referrer: c.uid }, limit: 300 }), done = rows.filter((r) => r.status === 'rewarded');
+    return { invited: rows.length, completed: done.length, bonus: done.reduce((a, r) => a + (r.bonus_referrer || 0), 0), waiver: done.reduce((a, r) => a + (r.waiver || 0), 0) };
+  },
   async 'admin/referrals'(c) {
     await need(c, ['admin']);
     const E = c.env, s = await loadSettings(E);
     const [rows, pending, agg] = await Promise.all([
       F.query(E, 'referrals', { order: ['created_at', 'desc'], limit: 200 }),
       F.count(E, 'referrals', { eq: { status: 'pending' } }),
-      F.aggregate(E, 'referrals', { eq: { status: 'rewarded' } }, { r: ['sum', 'bonus_referrer'], d: ['sum', 'bonus_referred'] }),
+      F.aggregate(E, 'referrals', { eq: { status: 'rewarded' } }, { r: ['sum', 'bonus_referrer'], d: ['sum', 'bonus_referred'], w: ['sum', 'waiver'] }),
     ]);
     const uids = [...new Set(rows.flatMap((r) => [r.uid, r.referrer]).filter(Boolean))];
     const us = await F.getMany(E, 'users', uids);
     const nameOf = Object.fromEntries(us.filter(Boolean).map((u) => [u.uid, u.name]));
     return {
-      config: { enabled: s.referralEnabled, bonusReferrer: s.referralBonusReferrer, bonusReferred: s.referralBonusReferred },
+      config: { enabled: s.referralEnabled, bonusReferrer: s.referralBonusReferrer, bonusReferred: s.referralBonusReferred, waiver: s.referralWaiver, waiverCap: s.referralWaiverCap },
       pending, rewarded: rows.filter((r) => r.status === 'rewarded').length,
-      paid: { referrer: Number(agg.r || 0), referred: Number(agg.d || 0) },
+      paid: { referrer: Number(agg.r || 0), referred: Number(agg.d || 0), waiver: Number(agg.w || 0) },
       rows: rows.map((r) => ({ id: r.id, uid: r.uid, userName: nameOf[r.uid] || r.uid, referredBy: r.referrer, referrerName: nameOf[r.referrer] || r.referrer, referrerRole: r.referrer_role, role: r.role, status: r.status, createdAt: r.created_at, rewardedAt: r.rewarded_at, orderId: r.order_id, bonusReferrer: r.bonus_referrer, bonusReferred: r.bonus_referred })),
     };
   },
@@ -2132,7 +2148,8 @@ const ROUTES = {
     const s = await loadSettings(c.env);
     const [r, pays] = await Promise.all([F.get(c.env, `users/${c.uid}`), F.query(c.env, 'cf_pay', { eq: { company_id: c.uid }, limit: 100 })]);
     const cycle = await cfSum(c.env, c.uid, r), list = pays.sort(byDesc('created_at')), pending = list.find((x) => x.status === 'pending') || null;
-    return { enabled: cfOn(s), type: s.cfType, value: s.cfValue, limit: s.cfLimit, total: r?.cf_total || 0, cycle, due: cfDue(cycle, s), blocked: cfBlocked(cycle, s), pay: { instapay: s.instapay, wallet: s.dcPay }, pending: pending && cfPayOut(pending), history: list.filter((x) => x.status !== 'pending').slice(0, 10).map(cfPayOut) };
+    const credit = Math.max(0, r?.cf_credit || 0), dueRaw = cycle > 0 ? cfDue(cycle, s) : 0;
+    return { enabled: cfOn(s), type: s.cfType, value: s.cfValue, limit: s.cfLimit, total: r?.cf_total || 0, cycle: Math.max(0, cycle), credit, due: Math.max(0, dueRaw - credit), dueFull: dueRaw, blocked: cfBlocked(cycle, s), pay: { instapay: s.instapay, wallet: s.dcPay }, pending: pending && cfPayOut(pending), history: list.filter((x) => x.status !== 'pending').slice(0, 10).map(cfPayOut) };
   },
   async 'cf/pay'(c) {
     const u = await needCompany(c);
@@ -2140,6 +2157,17 @@ const ROUTES = {
     if (!cfOn(s)) throw new HttpError(403, 'cf_off');
     const r = await F.get(c.env, `users/${c.uid}`), no = r?.cf_no || 0, cd = await F.get(c.env, `cf_cycles/${c.uid}_${no}`), cycle = cd?.sum || 0, amount = cfDue(cycle, s);
     if (cycle <= 0 || amount <= 0) throw new HttpError(409, 'nothing_due');
+    const credit = Math.max(0, r?.cf_credit || 0), use = Math.min(credit, amount);
+    if (use >= amount) { // رصيد الإعفاء غطّى الرسم كله: بنقفل الدورة فوراً من غير إثبات تحويل
+      const t0 = now(), id0 = newId();
+      await F.run(c.env, [
+        F.guard(cd, `cf_cycles/${c.uid}_${no}`),
+        F.patch(`users/${c.uid}`, { cf_no: no + 1, cf_credit: credit - use, updated_at: t0 }, r._ut),
+        F.set(`cf_cycles/${c.uid}_${no + 1}`, { uid: c.uid, no: no + 1, sum: 0 }),
+        F.create(`cf_pay/${id0}`, { id: id0, company_id: c.uid, company_name: u.companyName || u.name, no, cycle, type: s.cfType, value: s.cfValue, amount: 0, credit_used: use, method: 'credit', reference: 'credit', ref_key: null, proof: null, status: 'paid', note: 'إعفاء الإحالة', created_at: t0, decided_at: t0, decided_by: null }),
+      ]);
+      return { ok: true, settled: true, amount: 0 };
+    }
     const method = c.body.method;
     if (!['instapay', 'wallet'].includes(method)) throw new HttpError(400, 'bad_method');
     const proof = fileRef(c.body.proofRef); await ownFiles(c.env, c.uid, [proof]);
@@ -2151,11 +2179,11 @@ const ROUTES = {
       await F.run(c.env, [
         F.guard(cd, `cf_cycles/${c.uid}_${no}`), // لو العدّاد اتغيّر في نفس اللحظة: العملية تفشل والمبلغ يفضل مطابق للي اتحسب
         F.create(`dc_ref/${refKey}`, { pay_id: id, uid: c.uid, at: t }), // رقم المرجع مرة واحدة بس (مشترك مع سداد السواقين)
-        F.create(`cf_pay/${id}`, { id, company_id: c.uid, company_name: u.companyName || u.name, no, cycle, type: s.cfType, value: s.cfValue, amount, method, reference, ref_key: refKey, proof, status: 'pending', note: null, created_at: t, decided_at: null, decided_by: null }),
+        F.create(`cf_pay/${id}`, { id, company_id: c.uid, company_name: u.companyName || u.name, no, cycle, type: s.cfType, value: s.cfValue, amount: amount - use, credit_used: use, method, reference, ref_key: refKey, proof, status: 'pending', note: null, created_at: t, decided_at: null, decided_by: null }),
       ]);
     } catch (e) { throw e.code === 'conflict' ? new HttpError(409, 'cf_conflict') : e; }
     toAdmins(c, 'cf_review', { name: u.companyName || u.name, amount }, '/#/admin/cf');
-    return { ok: true, id, amount };
+    return { ok: true, id, amount: amount - use };
   },
   async 'admin/cf/list'(c) {
     await need(c, ['admin']);
@@ -2166,7 +2194,7 @@ const ROUTES = {
       F.query(c.env, 'users', { range: [['cf_total', '>', 0]], limit: 200 }),
     ]);
     const cos = owing.filter((u) => u.account_type === 'company');
-    const companies = (await Promise.all(cos.map(async (u) => { const cycle = await cfSum(c.env, u.uid, u); return { id: u.uid, name: u.company_name || u.name, phone: u.phone, total: u.cf_total || 0, cycle, due: cfDue(cycle, s), paidTotal: u.cf_paid_total || 0, blocked: cfBlocked(cycle, s) }; }))).sort((a, b) => b.cycle - a.cycle);
+    const companies = (await Promise.all(cos.map(async (u) => { const cycle = await cfSum(c.env, u.uid, u); return { id: u.uid, name: u.company_name || u.name, phone: u.phone, total: u.cf_total || 0, cycle: Math.max(0, cycle), due: cycle > 0 ? cfDue(cycle, s) : 0, credit: u.cf_credit || 0, paidTotal: u.cf_paid_total || 0, blocked: cfBlocked(cycle, s) }; }))).sort((a, b) => b.cycle - a.cycle);
     return { enabled: cfOn(s), type: s.cfType, value: s.cfValue, limit: s.cfLimit, companies, pending: pending.sort((a, b) => a.created_at - b.created_at).map(cfPayOut), recent: recent.filter((x) => x.status !== 'pending').map(cfPayOut) };
   },
   async 'admin/cf/confirm'(c) {
@@ -2180,10 +2208,10 @@ const ROUTES = {
       if (!ur) throw new HttpError(404, 'not_found');
       const no = ur.cf_no || 0;
       if (no !== p.no) throw new HttpError(409, 'bad_state'); // الدورة اتقفلت بسداد/تعديل تاني
-      const cur = (await F.get(c.env, `cf_cycles/${p.company_id}_${no}`))?.sum || 0, left = Math.max(0, cur - p.cycle); // اللي اتقبل بعد طلب السداد بيترحّل للدورة الجديدة
+      const cur = (await F.get(c.env, `cf_cycles/${p.company_id}_${no}`))?.sum || 0, left = cur - p.cycle; // لو الطلبات اتلغت بعد طلب السداد الفرق بيفضل رصيد للشركة // اللي اتقبل بعد طلب السداد بيترحّل للدورة الجديدة
       await F.run(c.env, [
         F.patch(`cf_pay/${p.id}`, { status: 'paid', note, decided_at: t, decided_by: admin.uid }, p._ut),
-        F.patch(`users/${p.company_id}`, { cf_no: no + 1, cf_paid_total: (ur.cf_paid_total || 0) + p.amount, updated_at: t }, ur._ut),
+        F.patch(`users/${p.company_id}`, { cf_no: no + 1, cf_paid_total: (ur.cf_paid_total || 0) + p.amount, cf_credit: Math.max(0, (ur.cf_credit || 0) - (p.credit_used || 0)), updated_at: t }, ur._ut),
         F.set(`cf_cycles/${p.company_id}_${no + 1}`, { uid: p.company_id, no: no + 1, sum: left }),
         auditLog(admin, 'cf.confirm', { targetType: 'user', targetId: p.company_id, note, meta: { payId: p.id, cycle: p.cycle, amount: p.amount, left } }),
       ]);

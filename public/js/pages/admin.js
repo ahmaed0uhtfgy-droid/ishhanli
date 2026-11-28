@@ -610,6 +610,7 @@ function referrals(body) {
         <div class="tile"><b>${fmtNum(rewarded)}</b><span>${t('admin.ref.rewarded')}</span></div>
         <div class="tile"><b>${fmtMoney(paid.referrer)}</b><span>${t('admin.ref.paidReferrer')}</span></div>
         <div class="tile"><b>${fmtMoney(paid.referred)}</b><span>${t('admin.ref.paidReferred')}</span></div>
+        <div class="tile"><b>${fmtMoney(paid.waiver || 0)}</b><span>${t('admin.ref.waived')}</span></div>
       </div>
       ${config.enabled ? '' : html`<p class="action info">${t('admin.refOff')}</p>`}
       <div class="card"><p class="hint">${t('admin.ref.hint', { r: fmtMoney(config.bonusReferrer), d: fmtMoney(config.bonusReferred) })} <a href="#/admin/settings">${t('admin.tab.settings')}</a></p></div>
@@ -761,6 +762,8 @@ function settings(body) {
       <div class="grid-2">
         <label class="f">${t('admin.s.referralBonusReferrer')}<input type="number" name="referralBonusReferrer" min="0" max="1000000" value="${S.referralBonusReferrer ?? 0}" required></label>
         <label class="f">${t('admin.s.referralBonusReferred')}<input type="number" name="referralBonusReferred" min="0" max="1000000" value="${S.referralBonusReferred ?? 0}" required></label>
+        <label class="f">${t('admin.s.referralWaiver')}<input type="number" name="referralWaiver" min="0" max="1000000" value="${S.referralWaiver ?? 0}" required></label>
+        <label class="f">${t('admin.s.referralWaiverCap')}<input type="number" name="referralWaiverCap" min="0" max="10000000" value="${S.referralWaiverCap ?? 0}" required></label>
       </div>
       <p class="hint">${t('admin.referralGo')} <a href="#/admin/referrals">${t('admin.tab.referrals')}</a></p></div>
     <p class="err" id="serr" role="alert"></p><div><button class="btn primary" type="submit">${t('common.save')}</button></div></form>`);
@@ -814,7 +817,7 @@ function settings(body) {
     trustRules: Object.fromEntries(['trusted', 'pro', 'elite'].map((k) => [k, { avg: n(`trustRules.${k}.avg`), ratings: n(`trustRules.${k}.ratings`) }])),
           profileEditEnabled: f.elements.profileEditEnabled.checked, profileEditCooldownDays: n('profileEditCooldownDays'),
           publicProfiles: f.elements.publicProfiles.checked,
-          referralEnabled: f.elements.referralEnabled.checked, referralBonusReferrer: n('referralBonusReferrer'), referralBonusReferred: n('referralBonusReferred'),
+          referralEnabled: f.elements.referralEnabled.checked, referralBonusReferrer: n('referralBonusReferrer'), referralBonusReferred: n('referralBonusReferred'), referralWaiver: n('referralWaiver'), referralWaiverCap: n('referralWaiverCap'),
         });
         state.settings = r.settings; $('#serr', body).textContent = ''; toast(t('admin.saved'));
       } catch (er) { $('#serr', body).textContent = errMsg(er); }

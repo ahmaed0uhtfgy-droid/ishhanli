@@ -35,6 +35,7 @@ const cfSection = (c) => {
       <div class="card kpi"><div class="muted small">${t('cf.total')}</div><div class="kpi-v num">${fmtMoney(c.total)}</div></div>
       <div class="card kpi"><div class="muted small">${t('cf.due')}</div><div class="kpi-v num">${fmtMoney(c.due)}</div><div class="muted small">${c.type === 'percent' ? c.value + '%' : ''}</div></div></div>
     <div class="pbar ${c.blocked ? 'bad' : ''}" role="img" aria-label="${pct}%"><i class="pbar-fill" data-w="${pct}"></i></div>
+    ${c.credit > 0 ? html`<div class="action good"><p>${t('cf.credit', { v: fmtMoney(c.credit) })}</p></div>` : ''}
     <p class="muted small">${t('cf.hint')}</p>
     ${c.pending ? html`<div class="action info"><p>${t('dc.pendingMsg', { amount: fmtMoney(c.pending.amount) })}</p></div>`
       : c.due > 0 ? html`${payBox({ due: c.due, pay: c.pay })}

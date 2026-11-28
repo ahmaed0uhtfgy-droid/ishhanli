@@ -122,6 +122,7 @@ export const DEFAULTS = {
   referralEnabled: false,
   referralBonusReferrer: 0,
   referralBonusReferred: 0,
+  referralWaiver: 0, referralWaiverCap: 0, // إعفاء الداعي (سواق/شركة) من رسوم المنصة بمبلغ ثابت بعد أول طلب مكتمل للمدعو + سقف شهري لكل داعي (0 = بدون سقف)
 };
 
 const num = (v, d, min = 0, max = 1e9) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Math.min(max, Math.max(min, Number(v))) : d);
@@ -196,6 +197,7 @@ export async function loadSettings(env) {
     referralEnabled: d.referralEnabled === true,
     referralBonusReferrer: num(d.referralBonusReferrer, D.referralBonusReferrer, 0, 1e6),
     referralBonusReferred: num(d.referralBonusReferred, D.referralBonusReferred, 0, 1e6),
+    referralWaiver: Math.floor(num(d.referralWaiver, D.referralWaiver, 0, 1e6)), referralWaiverCap: Math.floor(num(d.referralWaiverCap, D.referralWaiverCap, 0, 1e7)),
     site: cleanSite(d.site),
   };
 }
@@ -336,6 +338,7 @@ export function sanitizeSettings(b) {
     profileEditEnabled: b.profileEditEnabled !== false, profileEditCooldownDays: Math.floor(n(b.profileEditCooldownDays ?? 15, 0, 365)),
     publicProfiles: b.publicProfiles === true,
     referralEnabled: b.referralEnabled === true,
+    referralWaiver: Math.floor(n(b.referralWaiver ?? 0, 0, 1e6)), referralWaiverCap: Math.floor(n(b.referralWaiverCap ?? 0, 0, 1e7)),
     referralBonusReferrer: Math.floor(n(b.referralBonusReferrer ?? 0, 0, 1e6)),
     referralBonusReferred: Math.floor(n(b.referralBonusReferred ?? 0, 0, 1e6)),
     site: cleanSite(b.site),

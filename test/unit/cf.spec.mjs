@@ -87,4 +87,15 @@ describe('رسوم شركات الشحن', () => {
     expect((await h.call('adm', 'admin/cf/adjust', { uid: 'comp1', note: 'x' })).status).toBe(400);
     expect((await h.call('adm', 'admin/cf/adjust', { uid: 'indiv1', cycle: 1, note: 'ملهوش' })).status).toBe(404);
   });
+
+  it('رصيد إعفاء الشركة (cf_credit): بيقلّل الرسم، وبيغطيه كله = السداد بيتقفل تلقائي من غير إثبات', async () => {
+    h.user('comp2', { role: 'driver', account_type: 'company', company_name: 'شركة الأمل', vehicle_type: 'pickup' });
+    await save({ cfEnabled: true, cfType: 'fixed', cfValue: 50, cfLimit: 100 });
+    h.FS.patch('users/comp2', { cf_credit: 80 }); // رصيد إعفاء 80
+    h.FS.put('cf_cycles/comp2_0', { uid: 'comp2', no: 0, sum: 120 }); // وصل للحد (120 ≥ 100)
+    let c = await sum('comp2'); expect(c.error, JSON.stringify(c)).toBeUndefined();
+    expect([c.blocked, c.dueFull, c.credit, c.due]).toEqual([true, 50, 80, 0]);
+    const r = await h.call('comp2', 'cf/pay', {}); expect([r.status, r.settled]).toEqual([200, true]);
+    c = await sum('comp2'); expect([c.blocked, c.cycle, c.credit]).toEqual([false, 0, 30]); // الدورة اتقفلت والرصيد 80-50
+  });
 });

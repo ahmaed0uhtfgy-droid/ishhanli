@@ -274,6 +274,13 @@ const ROWS = [
   ['account.referral', 'ادعي أصحابك', 'Invite friends'],
   ['account.referralHint', 'شارك كودك مع أصحابك. لما يسجّلوا بيه ويكمّلوا أول طلب، هتاخد {r} في محفظتك وهما {d}.', 'Share your code. When they sign up with it and complete their first order, you get {r} in your wallet and they get {d}.'],
   ['account.referralCode', 'كودك', 'Your code'],
+  ['account.referralShare', 'شارك على واتساب', 'Share on WhatsApp'],
+  ['account.referralMsg', 'جرّب اشحنلي لنقل البضائع والأثاث في مصر بسعر فوري وسواق موثّق. سجّل من الرابط ده: {link}', 'Try Ishhanli for moving goods and furniture in Egypt with an instant price and verified drivers. Sign up with this link: {link}'],
+  ['account.referralStats', 'دعواتك: {n} سجّلوا · {k} كمّلوا أول طلب', 'Your invites: {n} signed up · {k} completed a first order'],
+  ['account.referralWaived', 'إعفاء رسوم: {w}', 'Fee waiver: {w}'],
+  ['account.referralEarned', 'رصيد محفظة: {b}', 'Wallet credit: {b}'],
+  ['account.referralWaiverHint', 'كل شخص تدعوه وبيكمّل أول طلب = إعفاء {w} من رسوم المنصة عليك.', 'Each person you invite who completes a first order = {w} off your platform fees.'],
+  ['cf.credit', 'رصيد إعفاء: {v} (بيتخصم من الرسم عند السداد).', 'Waiver credit: {v} (deducted from the fee when you pay).'],
   ['account.referralCopy', 'انسخ رابط الدعوة', 'Copy invite link'],
   ['account.referralCopied', 'اتنسخ — ابعته لأصحابك!', 'Copied — send it to your friends!'],
 

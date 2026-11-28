@@ -121,7 +121,9 @@ export function renderAccount(el) {
         <h2>${t('account.referral')}</h2>
         <p class="hint">${t('account.referralHint', { r: fmtMoney(state.settings.referralBonusReferrer || 0), d: fmtMoney(state.settings.referralBonusReferred || 0) })}</p>
         <label class="f">${t('account.referralCode')}<input id="refcode" readonly value="${p.referralCode}" dir="ltr"></label>
-        <button class="btn ghost" id="refcopy" type="button">${t('account.referralCopy')}</button>
+        ${p.role === 'driver' && state.settings.referralWaiver > 0 ? html`<p class="hint">${t('account.referralWaiverHint', { w: fmtMoney(state.settings.referralWaiver) })}</p>` : ''}
+        <div class="row" style="gap:.5rem;flex-wrap:wrap"><button class="btn ghost" id="refcopy" type="button">${t('account.referralCopy')}</button><button class="btn primary" id="refshare" type="button">${t('account.referralShare')}</button></div>
+        <p class="muted small" id="refstats"></p>
       </div>` : ''}
     </div>`);
 
@@ -194,6 +196,13 @@ export function renderAccount(el) {
     try { await navigator.clipboard.writeText(link); toast(t('account.referralCopied')); }
     catch { try { const inp = $('#refcode', el); inp.focus(); inp.select(); document.execCommand('copy'); toast(t('account.referralCopied')); } catch { toast(link); } }
   });
+
+  const rs = $('#refshare', el);
+  if (rs) {
+    const link = `${location.origin}/#/register?ref=${encodeURIComponent(p.referralCode || '')}`;
+    rs.addEventListener('click', () => { window.open('https://wa.me/?text=' + encodeURIComponent(t('account.referralMsg', { link })), '_blank', 'noopener'); }); // مشاركة جاهزة على واتساب
+    api('referral/mine').then((r) => { const el2 = $('#refstats', el); if (el2) el2.textContent = t('account.referralStats', { n: r.invited, k: r.completed }) + (r.waiver > 0 ? ' · ' + t('account.referralWaived', { w: fmtMoney(r.waiver) }) : '') + (r.bonus > 0 ? ' · ' + t('account.referralEarned', { b: fmtMoney(r.bonus) }) : ''); }).catch(() => {});
+  }
 
   // تغيير كلمة السر: إعادة مصادقة بالكلمة الحالية ثم تحديثها (Firebase Auth مباشرة)
   const pwf = $('#pwf', el);

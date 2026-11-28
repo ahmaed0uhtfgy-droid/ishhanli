@@ -41,7 +41,7 @@ const renderCustomerHome = lazy(() => import('./pages/customer.js'), 'renderCust
 const renderNewOrder = lazy(() => import('./pages/customer.js'), 'renderNewOrder', true);
 const renderOrder = lazy(() => import('./pages/order.js'), 'renderOrder', true);
 const renderReceipt = lazy(() => import('./pages/receipt.js'), 'renderReceipt');
-const renderDriver = lazy(() => import('./pages/driver.js'), 'renderDriver', true);
+const renderDriver = lazy(() => import('./pages/driver.js'), 'renderDriver'); // صفحات السواق (الطلبات المتاحة/شغلي) مابتستخدمش Leaflet: كانت معلّمة «خريطة» بالغلط فلو ملف الخريطة فشل تتعطّل كلها
 const renderAdmin = lazy(() => import('./pages/admin.js'), 'renderAdmin');
 const renderAccount = lazy(() => import('./pages/account.js'), 'renderAccount', true);
 const renderTrack = lazy(() => import('./pages/track.js'), 'renderTrack', true);
@@ -309,7 +309,7 @@ window.addEventListener('unhandledrejection', (e) => console.error(e.reason));
 
 if (!firebaseConfig.apiKey || /^YOUR_/.test(firebaseConfig.apiKey) || /^YOUR_/.test(firebaseConfig.projectId)) { // مساعدة للإعداد: لسه ما عدّلتش config.js
   const b = document.createElement('div'); b.className = 'action bad'; b.style.cssText = 'margin:0;border-radius:0;text-align:center;position:sticky;top:0;z-index:3000';
-  b.textContent = '⚠️ ' + 'config.js — Firebase config not set / لم يتم ضبط إعدادات Firebase'; document.body.prepend(b);
+  b.textContent = '⚠️ ' + (globalThis.__keyMissing === 'fetch' ? 'ملف المفتاح /js/firebase-key.js مش بيتحمّل: ارفع functions/js/firebase-key.js.js وانشر' : !firebaseConfig.apiKey ? 'مفتاح Firebase مش مضبوط: ضيف FIREBASE_WEB_API_KEY في Cloudflare Pages (Variables) وانشر تاني' : 'config.js — Firebase config not set / لم يتم ضبط إعدادات Firebase'); document.body.prepend(b);
 }
 // الوضع الليلي (اختياري من الزرار، مش تلقائي): بيغيّر متغيّرات الألوان في app.css (html[data-theme=dark])، والصور والدبابيس والمسار بألوانها الطبيعية
 let theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'; // الافتراضي من السيرفر (إعداد الأدمن) لحد ما الزائر يختار
@@ -337,3 +337,4 @@ onAuthStateChanged(auth, (user) => {
   if (!user) { clearImgCache(); state.ready = true; return route(); }
   state.ready = false; loadProfile();
 });
+window.__appBooted = true; // علامة لـ boot-check.js إن التطبيق حمّل كامل
