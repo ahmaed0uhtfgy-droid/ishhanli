@@ -110,8 +110,12 @@ export function orderUpdate(_env, o, patch, log) {
   // رسوم الشركات: الطلب اتحسب على عدّاد الشركة وقت القبول. لو اتلغى / السواق خرج منه / الشكوى اتحسمت بالاسترداد الكامل بنرجّعه من العدّادين (الإجمالي + عدّاد الدورة اللي اتحسب فيها)
   const back = o.cfAmount > 0 && o.driverId && (patch.status === 'cancelled' || patch.driverId === null || (patch.status === 'resolved' && patch.resolution === 'refund'));
   if (back) { data.cfAmount = 0; data.cfRefunded = o.cfAmount; }
+  // عمولة السواق (dc): المكسب اتسجّل على السواق وقت قبول الطلب المباشر (dcAmount). لو الطلب اتلغى / السواق خرج منه قبل الإكمال بنشيله من dc_gross (الإكمال بيصفّر dcAmount فمايترجّعش بعد كده)
+  const dback = o.dcAmount > 0 && o.driverId && (patch.status === 'cancelled' || patch.driverId === null);
+  if (dback) { data.dcAmount = 0; data.dcRefunded = o.dcAmount; }
   return [F.patch(`orders/${o.id}`, { ...cols, data: JSON.stringify(data), updated_at: now(), version: (o._v || 0) + 1 }, o._ut),
-    ...(back ? [F.inc(`users/${o.driverId}`, { cf_total: -o.cfAmount }), F.inc(`cf_cycles/${o.driverId}_${o.cfNo || 0}`, { sum: -o.cfAmount }, { uid: o.driverId, no: o.cfNo || 0 })] : [])];
+    ...(back ? [F.inc(`users/${o.driverId}`, { cf_total: -o.cfAmount }), F.inc(`cf_cycles/${o.driverId}_${o.cfNo || 0}`, { sum: -o.cfAmount }, { uid: o.driverId, no: o.cfNo || 0 })] : []),
+    ...(dback ? [F.inc(`users/${o.driverId}`, { dc_gross: -o.dcAmount })] : [])];
 }
 
 const AFTER_PAYMENT = ['paid', 'heading_pickup', 'picked_up', 'in_transit', 'delivered', 'completed', 'disputed', 'resolved'];

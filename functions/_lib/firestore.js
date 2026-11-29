@@ -202,9 +202,24 @@ export async function stampGet(env) {
   return p;
 }
 
+/** دمج زيادات (inc) متطابقة المسار من غير شروط ولا بيانات في كتابة واحدة (مثلاً cf_total + dc_gross على نفس مستند السواق): commit بكتابة واحدة لكل مستند أضمن من كتابتين على نفس المستند، والنتيجة نفسها لأن الزيادات تبادلية. */
+export function mergeIncs(list) {
+  const seen = new Map(), out = [];
+  for (const w of list) {
+    if (w.k === 'update' && w.incs && !w.pre && w.mask?.length === 0) {
+      const prev = seen.get(w.path);
+      if (prev) { for (const [k, n] of Object.entries(w.incs)) prev.incs[k] = (prev.incs[k] || 0) + n; continue; }
+      const c = { ...w, incs: { ...w.incs } };
+      seen.set(w.path, c); out.push(c); continue;
+    }
+    out.push(w);
+  }
+  return out;
+}
+
 /** ينفّذ مجموعة كتابات كمعاملة واحدة. أي شرط فاشل => HttpError(409,'conflict') ومفيش أي حاجة اتكتبت. */
 export async function run(env, writes) {
-  const list = writes.flat().filter(Boolean);
+  const list = mergeIncs(writes.flat().filter(Boolean));
   if (!list.length) return;
   const kinds = stampsOf(list);
   if (kinds.size) list.push(inc(STAMP_PATH, Object.fromEntries([...kinds].map((k) => [k, 1])), { k: 'stamp', updated_at: Date.now() }));

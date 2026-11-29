@@ -165,15 +165,21 @@ check('عدّاد الطلبات المكتملة زاد للاتنين', U('drv
 { const s1 = await call('drvFF', 'dc/summary', {}, eS); check('900 تحت الحد: مش متوقف والعمولة 18', s1.blocked === false && s1.gross === 900 && s1.due === 18 && s1.limit === 1000 && s1.pct === 2); }
 
 // الطلب التاني من غير تنضيف عشان الاتنين يفضلوا مفتوحين
+// (عمولة وقت القبول: المكسب بيتسجّل على السواق لحظة ما يقبل الطلب، والحد بيتفحص قبل القبول)
 const O2 = (await mk()).id, O3 = (await ok('طلب', make(100, eS, {}, false))).id; setPrice(O2, 300); setPrice(O3, 200);
 await ok('طلب 300: يقبله وهو تحت الحد', call('drvFF', 'orders/accept', { orderId: O2 }, eS));
-await ok('طلب 200: يقبله وهو لسه تحت الحد', call('drvFF', 'orders/accept', { orderId: O3 }, eS));
+check('900 + 300 = 1200 اتسجّلوا وقت القبول (قبل التسليم) وعدّوا الحد', U('drvFF').dc_gross === 1200 && dataOf(O2).dcAmount === 300 && !ledger('drvFF', O2));
+{ const s2 = await call('drvFF', 'dc/summary', {}, eS); check('بقى متوقف من لحظة القبول والعمولة المستحقة 24', s2.blocked === true && s2.due === 24); }
+await bad('طلب 200: متوقف بعد قبول الـ300 (الحد اتعدّى وقت القبول)', call('drvFF', 'orders/accept', { orderId: O3 }, eS), 403, 'dc_blocked');
+await ok('الأدمن يرفع الحد مؤقتاً (محاكاة سواق قبل الطلبين وهو تحت الحد)', save({ dcEnabled: true, dcPct: 2, dcPay: { wallet: '01012345678', walletName: 'المنصة' }, dcLimit: 5000 }));
+await ok('طلب 200: يقبله بعد رفع الحد', call('drvFF', 'orders/accept', { orderId: O3 }, eS));
+await ok('الأدمن يرجّع الحد 1000', save({ dcEnabled: true, dcPct: 2, dcPay: { wallet: '01012345678', walletName: 'المنصة' }, dcLimit: 1000 }));
+check('الإجمالي 1400 وقت القبول', U('drvFF').dc_gross === 1400 && dataOf(O3).dcAmount === 200);
 await drive('drvFF', O2); await ok('تسليم طلب 300', finish('drvFF', O2));
-check('900 + 300 = 1200 عدّى الحد', U('drvFF').dc_gross === 1200);
-{ const s2 = await call('drvFF', 'dc/summary', {}, eS); check('بقى متوقف والعمولة المستحقة 24', s2.blocked === true && s2.due === 24); }
+check('التسليم ماحسبش 300 تاني (لسه 1400) وصفّر لقطة القبول وسجّل الدفتر', U('drvFF').dc_gross === 1400 && dataOf(O2).dcAmount === 0 && ledger('drvFF', O2)?.gross === 300);
 await drive('drvFF', O3); // الطلب الشغّال بيكمّل عادي حتى بعد ما الحساب اتوقف
 await ok('تسليم طلب 200', finish('drvFF', O3));
-check('الإجمالي 1400', U('drvFF').dc_gross === 1400);
+check('الإجمالي 1400', U('drvFF').dc_gross === 1400 && ledger('drvFF', O3)?.gross === 200);
 
 const O4 = (await mk()).id;
 await bad('المتوقف مايقبلش طلب جديد', call('drvFF', 'orders/accept', { orderId: O4 }, eS), 403, 'dc_blocked');
@@ -197,6 +203,82 @@ const proofF = await up('drvFF', 'payment'), proofX = await up('drvXX', 'payment
 await bad('طريقة دفع غلط', call('drvFF', 'dc/pay', { method: 'cash', proofRef: proofF, reference: 'WAL-12345' }, eS), 400, 'bad_method');
 await bad('مرجع قصير', call('drvFF', 'dc/pay', { method: 'wallet', proofRef: proofF, reference: 'ab' }, eS), 400);
 { const r = await call('drvFF', 'dc/pay', { method: 'wallet', proofRef: proofX, reference: 'WAL-12345' }, eS); check('إثبات صورة حد تاني مرفوض', r.status !== 200); }
+check('YY قبل O4 فاتسجّل عليه مكسبه وقت القبول', U('drvYY').dc_gross === dataOf(O4).dcAmount && dataOf(O4).dcAmount > 0);
+FS.patch('users/drvYY', { dc_gross: 0 }); // O4 اتلغى بمساعد الاختبار cancelAll (كتابة مباشرة في القاعدة من غير orderUpdate)، فبنصفّر مكسبه يدوياً. الإلغاء الحقيقي بيتختبر في قسم «عمولة وقت القبول» تحت
+
+// ===== 4ب) عمولة وقت القبول: تسجيل/إلغاء/خروج السواق/عروض/فرق السعر/سداد ثم إلغاء/إيقاف النظام =====
+{ const heal = () => FS.patch('users/cF', { status: 'active', cancel_count: 0 }); // حماية الإلغاءات المتكررة بتوقف الحساب تلقائياً: بنصفّرها بين الحالات
+  const gY = () => U('drvYY').dc_gross || 0, gX = () => U('drvXX').dc_gross || 0;
+  const DCS = { dcEnabled: true, dcPct: 2, dcPay: { wallet: '01012345678', walletName: 'المنصة' }, dcLimit: 1000 };
+  FS.patch('users/drvYY', { dc_gross: 0, dc_kmfee: 0, dc_km: 0, dc_credit: 0, dc_fines_held: 0 }); FS.patch('users/drvXX', { dc_gross: 0, dc_kmfee: 0, dc_km: 0, dc_credit: 0, dc_fines_held: 0 });
+  // 1) قبول فوري = تسجيل، إلغاء العميل = شيل، وإلغاء تاني مايشيلش مرتين
+  { const id = (await mk()).id; setPrice(id, 400);
+    await ok('YY يقبل 400', call('drvYY', 'orders/accept', { orderId: id }, eS));
+    check('القبول سجّل 400 على YY ولقطة في الطلب', gY() === 400 && dataOf(id).dcAmount === 400);
+    heal(); await ok('العميل يلغي', call('cF', 'orders/cancel', { orderId: id }, eS));
+    check('الإلغاء شال 400 وصفّر اللقطة وسجّل المسترجَع', gY() === 0 && dataOf(id).dcAmount === 0 && dataOf(id).dcRefunded === 400 && orderRow(id).status === 'cancelled');
+    heal(); await bad('إلغاء تاني مرفوض', call('cF', 'orders/cancel', { orderId: id }, eS), 409);
+    check('الإلغاء التاني ماشالش تاني', gY() === 0); }
+  // 2) السواق يعتذر: يتشال منه، والسواق اللي بعده يتسجّل عليه هو، وإلغاء بعده يشيل من التاني بس
+  { const id = (await mk()).id; setPrice(id, 300);
+    await ok('YY يقبل 300', call('drvYY', 'orders/accept', { orderId: id }, eS)); check('YY عليه 300', gY() === 300);
+    heal(); await ok('YY يعتذر', call('drvYY', 'orders/cancel', { orderId: id }, eS));
+    check('اعتذاره شال 300 من YY والطلب رجع مفتوح من غير لقطة', gY() === 0 && orderRow(id).status === 'open' && dataOf(id).dcAmount === 0);
+    await ok('XX يقبل نفس الطلب', call('drvXX', 'orders/accept', { orderId: id }, eS));
+    check('اتسجّل 300 على XX بس', gX() === 300 && gY() === 0 && dataOf(id).dcAmount === 300);
+    heal(); await ok('العميل يلغي', call('cF', 'orders/cancel', { orderId: id }, eS));
+    check('XX رجع صفر وYY لسه صفر', gX() === 0 && gY() === 0); }
+  // 3) قبول عرض سعر: بيتسجّل بالسعر المتفق عليه (بعد الخصم) والإلغاء بيشيله
+  { const id = (await mk({ instant: false })).id; setPrice(id, 400);
+    await ok('YY يقدّم عرض 300', call('drvYY', 'offers/create', { orderId: id, price: 300, agree: true }, eS));
+    check('تقديم العرض ما سجّلش حاجة', gY() === 0);
+    await ok('العميل يقبل العرض', call('cF', 'offers/accept', { offerId: offersFor(id)[0].id }, eS));
+    check('اتسجّل 300 (سعر العرض)', gY() === 300 && dataOf(id).dcAmount === 300);
+    heal(); await ok('العميل يلغي', call('cF', 'orders/cancel', { orderId: id }, eS));
+    check('الإلغاء شال 300', gY() === 0 && dataOf(id).dcAmount === 0); }
+  // 4) السعر اتغيّر بعد القبول: التسليم بيضيف/يشيل الفرق بس (مفيش حساب مرتين ولا نقص)
+  for (const [from, to] of [[300, 500], [300, 200]]) { const id = (await mk()).id; setPrice(id, from);
+    await ok(`YY يقبل ${from}`, call('drvYY', 'orders/accept', { orderId: id }, eS)); patchData(id, { price: to, amountDue: to }); FS.patch(`orders/${id}`, { price: to });
+    await drive('drvYY', id); await ok('تسليم', finish('drvYY', id));
+    check(`الفرق اتحسب مرة واحدة (${from} ← ${to})`, gY() === to && ledger('drvYY', id)?.gross === to && dataOf(id).dcAmount === 0);
+    FS.patch('users/drvYY', { dc_gross: 0 }); }
+  // 5) طلب اتقبل قبل التعديل (من غير dcAmount) بيتحسب وقت التسليم زي الأول
+  { const id = (await mk()).id; setPrice(id, 450);
+    await ok('YY يقبل', call('drvYY', 'orders/accept', { orderId: id }, eS)); patchData(id, { dcAmount: 0 }); FS.patch('users/drvYY', { dc_gross: 0 });
+    await drive('drvYY', id); await ok('تسليم', finish('drvYY', id));
+    check('الطلب القديم اتحسب 450 وقت التسليم', gY() === 450 && ledger('drvYY', id)?.gross === 450); FS.patch('users/drvYY', { dc_gross: 0 }); }
+  // 6) سداد ثم إلغاء: عمولة اتدفعت على طلب اتلغى = رصيد للسواق (سالب) مابيضيعش، وبيتخصم من مكسبه الجاي
+  { const id = (await mk()).id; setPrice(id, 600);
+    await ok('YY يقبل 600', call('drvYY', 'orders/accept', { orderId: id }, eS));
+    const pr = await ok('YY يبعت سداد', call('drvYY', 'dc/pay', { method: 'wallet', proofRef: await up('drvYY', 'payment'), reference: 'YY-CANCEL-1' }, eS));
+    check('المطلوب 12 (2% من 600)', pr.amount === 12);
+    heal(); await ok('العميل يلغي قبل تأكيد الأدمن', call('cF', 'orders/cancel', { orderId: id }, eS)); check('الإلغاء رجّع YY لصفر', gY() === 0);
+    const r = await ok('الأدمن يأكّد', call('admin1', 'admin/dc/confirm', { id: pr.id, action: 'confirm' }, eS));
+    check('الرصيد -600 (مابيضيعش)', r.left === -600 && gY() === -600);
+    { const sm = await call('drvYY', 'dc/summary', {}, eS); check('الملخص: 0 مستحق ورصيد 600 وغير متوقف', sm.gross === 0 && sm.carry === 600 && sm.due === 0 && sm.blocked === false); }
+    await bad('مفيش حاجة تتسدّد', call('drvYY', 'dc/pay', { method: 'wallet', proofRef: await up('drvYY', 'payment'), reference: 'YY-CANCEL-2' }, eS), 409, 'nothing_due');
+    const id2 = (await mk()).id; setPrice(id2, 400); await ok('YY يقبل 400', call('drvYY', 'orders/accept', { orderId: id2 }, eS));
+    check('400 اتخصموا من الرصيد: -200', gY() === -200);
+    await drive('drvYY', id2); await ok('تسليم', finish('drvYY', id2)); check('التسليم ماغيّرش (لسه -200)', gY() === -200);
+    { const sm = await call('drvYY', 'dc/summary', {}, eS); check('لسه مفيش مستحق', sm.due === 0 && sm.carry === 200); }
+    const id3 = (await mk()).id; setPrice(id3, 500); await ok('YY يقبل 500', call('drvYY', 'orders/accept', { orderId: id3 }, eS));
+    { const sm = await call('drvYY', 'dc/summary', {}, eS); check('بعد تعدية الرصيد: 300 مكسب = 6 جنيه', gY() === 300 && sm.gross === 300 && sm.due === 6 && sm.carry === 0); }
+    heal(); await ok('العميل يلغي', call('cF', 'orders/cancel', { orderId: id3 }, eS)); FS.patch('users/drvYY', { dc_gross: 0 }); }
+  // 7) النظام اتقفل بعد القبول: الطلب مايتحسبش (القبول اللي اتسجّل بيتشال وقت التسليم)
+  { const id = (await mk()).id; setPrice(id, 300);
+    await ok('YY يقبل', call('drvYY', 'orders/accept', { orderId: id }, eS)); check('اتسجّل 300', gY() === 300);
+    await ok('الأدمن يقفل النظام', save({ ...DCS, dcEnabled: false }));
+    await drive('drvYY', id); await ok('تسليم', finish('drvYY', id));
+    check('النظام مقفول: اتشال 300 ومفيش دفتر', gY() === 0 && !ledger('drvYY', id));
+    await ok('الأدمن يفتحه تاني', save(DCS)); }
+  // 8) الحد: القبول اللي يعدّي الحد بيوقف السواق فوراً، والإلغاء بيفتحه تاني
+  { FS.patch('users/drvYY', { dc_gross: 950 });
+    const id = (await mk()).id; setPrice(id, 100);
+    await ok('YY (950) يقبل 100', call('drvYY', 'orders/accept', { orderId: id }, eS));
+    check('بقى متوقف (1050)', (await call('drvYY', 'dc/summary', {}, eS)).blocked === true);
+    heal(); await ok('العميل يلغي', call('cF', 'orders/cancel', { orderId: id }, eS));
+    check('رجع 950 وغير متوقف', gY() === 950 && (await call('drvYY', 'dc/summary', {}, eS)).blocked === false); FS.patch('users/drvYY', { dc_gross: 0 }); }
+}
 await bad('سواق ماعليهوش حاجة', call('drvYY', 'dc/pay', { method: 'wallet', proofRef: await up('drvYY', 'payment'), reference: 'YY-0001' }, eS), 409, 'nothing_due');
 await bad('عميل مايسدّدش', call('cF', 'dc/pay', { method: 'wallet', proofRef: proofF, reference: 'WAL-12345' }, eS), 403, 'forbidden');
 const pay1 = await ok('السواق يبعت تحويل المحفظة', call('drvFF', 'dc/pay', { method: 'wallet', proofRef: proofF, reference: 'WAL-12345' }, eS));
@@ -443,8 +525,8 @@ clearFines();
   await bad('عميل عليه غرامة وفيه طلب شغّال تاني', (async () => { await mk(); return make(100, eS, {}, false); })(), 409, 'fine_one_order');
   const id = (await mk()).id; setPrice(id, 900);
   check('الغرامة 60 ظاهرة في الطلب للسواق', dataOf(id).fineDue === 60);
+  FS.patch('users/drvYY', { dc_gross: 0, dc_credit: 0, dc_fines_held: 0 }); // تصفير قبل القبول (المكسب بيتسجّل وقت القبول)
   await ok('السواق يقبل', call('drvYY', 'orders/accept', { orderId: id }, eS));
-  FS.patch('users/drvYY', { dc_gross: 0, dc_credit: 0, dc_fines_held: 0 });
   await drive('drvYY', id); await ok('تسليم', finish('drvYY', id));
   check('اتحصّلت 60 من العميل وبقت على السواق للمنصة', U('cF').fine_due === 0 && U('drvYY').dc_fines_held === 60 && dataOf(id).fineCollected === 60 && orderRow(id).status === 'completed');
   check('المطالبات اتقفلت وفيها مين حصّلها', ['collected'].every((x) => FS.list('fines').filter((f) => f.customer_id === 'cF').every((f) => f.status === x && f.remaining === 0 && JSON.parse(f.collected_by || '[]')[0]?.driver_id === 'drvYY')));
@@ -606,11 +688,13 @@ await ok('رسوم 2 جنيه/كم والنسبة 0', sv9({ vehiclePricing: VP, 
   const tk = 'tok-dclimit-' + 'x'.repeat(30); await ok('جهاز السواق', call('drvXX', 'push/register', { token: tk }, eS));
   FS.patch('users/drvXX', { dc_gross: 950, dc_kmfee: 0, dc_km: 0, km_total: 0, vehicle_type: 'pickup' });
   const id = (await mk()).id; setPrice(id, 100); patchData(id, { vehiclePick: 'pickup' });
-  await ok('سواق يقبل وهو تحت الحد', call('drvXX', 'orders/accept', { orderId: id }, eS)); await drive('drvXX', id);
   fcm.length = 0; const eP = { ...eS, PUSH_DISABLED: '0' };
-  await ok('تسليم يعدّي الحد', call('drvXX', 'orders/status', { orderId: id, next: 'delivered', photoRef: await up('drvXX', 'handover'), loc: GIZA }, eP));
-  check('السواق اتوقف (1050 فوق الحد)', (await call('drvXX', 'dc/summary', {}, eS)).blocked === true);
-  check('اتبعتله إشعار «وصلت للحد» برابط صفحة رسوم المنصة', fcm.some((m) => m.token === tk && m.type === 'dc_limit_reached' && String(m.url).includes('/driver/fees')));
+  await ok('سواق يقبل وهو تحت الحد (القبول هو اللي يعدّي الحد)', call('drvXX', 'orders/accept', { orderId: id }, eP));
+  check('السواق اتوقف من لحظة القبول (1050 فوق الحد)', (await call('drvXX', 'dc/summary', {}, eS)).blocked === true && U('drvXX').dc_gross === 1050);
+  check('اتبعتله إشعار «وصلت للحد» وقت القبول برابط صفحة رسوم المنصة', fcm.some((m) => m.token === tk && m.type === 'dc_limit_reached' && String(m.url).includes('/driver/fees')));
+  await drive('drvXX', id);
+  await ok('تسليم', call('drvXX', 'orders/status', { orderId: id, next: 'delivered', photoRef: await up('drvXX', 'handover'), loc: GIZA }, eP));
+  check('التسليم ماكرّرش الإشعار ولا حسب الطلب تاني', fcm.filter((m) => m.token === tk && m.type === 'dc_limit_reached').length === 1 && U('drvXX').dc_gross === 1050);
   { const inb = await call('drvXX', 'inbox/list', {}, eS), it = inb.items.find((x) => x.type === 'dc_limit_reached');
     check('الإشعار ظاهر في صندوق الجرس بعنوان ونص ورابط، وغير مقروء', !!it && it.title.length > 5 && it.body.includes('1000') && it.url === '/#/driver/fees' && it.read === false && inb.unread >= 1);
     check('إشعارات سواق مش بتظهر لغيره', !(await call('cF', 'inbox/list', {}, eS)).items.some((x) => x.type === 'dc_limit_reached'));

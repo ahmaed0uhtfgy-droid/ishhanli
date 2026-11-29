@@ -100,6 +100,16 @@ const cfCount = async (env, s, ur, uid, amount) => {
   return { patch: { cfAmount: a, cfNo: no }, ops: [F.inc(`users/${uid}`, { cf_total: a }), F.inc(`cf_cycles/${uid}_${no}`, { sum: a }, { uid, no })], crossed: !cfBlocked(before, s) && cfBlocked(before + a, s), due: cfDue(before + a, s) };
 };
 const cfNotifyCrossed = (c, s, uid, cf) => cf.crossed && bg(c, notify(c.env, [uid], 'cf_limit_reached', { limit: s.cfLimit, due: cf.due }, { url: '/#/driver/fees' }));
+// ----- عمولة السواق (dc) وقت القبول: الطلب المباشر بيتسجّل على عدّاد السواق (dc_gross) لحظة القبول، واللقطة بتتخزّن في الطلب (dcAmount) عشان الإلغاء/خروج السواق يرجّعها بالظبط (orderUpdate في db.js). وقت الإكمال بيتسجّل الفرق بس (directDoneStmts) فمفيش حساب مرتين. -----
+const dcCount = (s, ur, uid, o, amount) => {
+  const a = Math.max(0, Math.round(Number(amount) || 0));
+  if (o.direct !== true || !dcFeesOn(s) || !a) return { patch: {}, ops: [], crossed: false };
+  const before = Number(ur?.dc_gross) || 0;
+  return { patch: { dcAmount: a }, ops: [F.inc(`users/${uid}`, { dc_gross: a })], crossed: !dcBlocked(before, s) && dcBlocked(before + a, s), due: dcPayable(before + a, s.dcPct, ur?.dc_credit, ur?.dc_fines_held, ur?.dc_kmfee).amount };
+};
+/** كتابة slot السواق (patch على مستند السواق بشرط updateTime) لازم تفضل كتابة واحدة لنفس المستند: زيادة dc_gross بتتدمج جواها (كتابة تانية قبلها كانت هتبوّظ الشرط). من غير slot (شركة) بتتكتب لوحدها. */
+const dcSlot = (slot, dc) => (slot && dc.ops.length ? [{ ...slot, incs: { ...(slot.incs || {}), ...dc.ops[0].incs } }] : [...(slot ? [slot] : []), ...dc.ops]);
+const dcNotifyCrossed = (c, s, uid, d) => d.crossed && bg(c, notify(c.env, [uid], 'dc_limit_reached', { limit: s.dcLimit, due: d.due }, { url: '/#/driver/fees' }));
 const cfPayOut = (r) => ({ id: r.id, companyId: r.company_id, name: r.company_name, cycle: r.cycle, amount: r.amount, method: r.method, reference: r.reference, proof: r.proof, status: r.status, note: r.note, createdAt: r.created_at, decidedAt: r.decided_at });
 // ----- تعويض السواق وغرامة العميل (الدفع المباشر) -----
 const parseJson = (v) => { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
@@ -197,6 +207,7 @@ async function releaseStmts(env, o, s, by, note) {
 async function directDoneStmts(env, o, s, patch, log) {
   const gross = collectedOf(o), t = now(), km = Math.max(0, Math.round((Number(o.distanceKm) || 0) * 10) / 10), vk = o.vehiclePick || vehicleOfSize(s, o.size);
   const kmFee = kmFeeOf(s, km, vk), rec = dcFeesOn(s) && (gross > 0 || kmFee > 0); // بنسجّل في الدفتر لو فيه رسوم (نسبة أو كيلومترات)
+  const accrued = Math.max(0, Number(o.dcAmount) || 0), dcDelta = (rec ? gross : 0) - accrued; // المكسب اتسجّل على السواق وقت القبول (dcAmount): بنضيف الفرق بس (لو السعر اتغيّر بعد القبول)، فمايتحسبش مرتين
   let take = 0, claims = [];
   if ((o.fineDue || 0) > 0) {
     take = Math.min(Math.floor(o.fineDue), await curFine(env, o.customerId));
@@ -210,8 +221,8 @@ async function directDoneStmts(env, o, s, patch, log) {
     claimWrites.push(F.patch(`fines/${x.id}`, { remaining: x.remaining - use, status: x.remaining - use === 0 ? 'collected' : 'applied', collected_by: JSON.stringify([...parseJson(x.collected_by), { order_id: o.id, driver_id: o.driverId, amount: use, at: t }]) }, x._ut)); // المصفوفات بتتخزّن كنص JSON
   }
   return [
-    ...orderUpdate(env, o, { ...patch, status: 'completed', completedAt: t, directGross: gross, directKm: km, ...(rec && kmFee > 0 ? { kmFee } : {}), ...(take > 0 ? { fineCollected: take, fineKept: keep } : {}) }, log),
-    F.inc(`users/${o.driverId}`, { completed_orders: 1, km_total: km, ...(rec ? { dc_gross: gross, dc_km: km, dc_kmfee: kmFee } : {}), ...(owe > 0 ? { dc_fines_held: owe } : {}) }),
+    ...orderUpdate(env, o, { ...patch, status: 'completed', completedAt: t, ...(accrued > 0 ? { dcAmount: 0 } : {}), directGross: gross, directKm: km, ...(rec && kmFee > 0 ? { kmFee } : {}), ...(take > 0 ? { fineCollected: take, fineKept: keep } : {}) }, log),
+    F.inc(`users/${o.driverId}`, { completed_orders: 1, km_total: km, ...(dcDelta !== 0 ? { dc_gross: dcDelta } : {}), ...(rec ? { dc_km: km, dc_kmfee: kmFee } : {}), ...(owe > 0 ? { dc_fines_held: owe } : {}) }),
     F.inc(`users/${o.customerId}`, { completed_orders: 1, ...(take > 0 ? { fine_due: -take } : {}) }),
     ...claimWrites,
     ...(rec ? [F.create(`dc_ledger/${o.driverId}/entries/${o.id}`, { id: o.id, order_id: o.id, driver_id: o.driverId, gross, km, km_fee: kmFee, vehicle: vk || null, at: t })] : []),
@@ -222,7 +233,7 @@ async function directDoneStmts(env, o, s, patch, log) {
 async function dcNotifyLimit(env, o, s) {
   try {
     if (!dcFeesOn(s) || !o.driverId) return;
-    const r = await F.get(env, `users/${o.driverId}`), now_ = r?.dc_gross || 0, prev = now_ - collectedOf(o);
+    const r = await F.get(env, `users/${o.driverId}`), now_ = r?.dc_gross || 0, prev = now_ - (collectedOf(o) - Math.max(0, Number(o.dcAmount) || 0)); // اللي اتسجّل وقت القبول اتبلّغ عنه وقتها
     if (dcBlocked(now_, s) && !dcBlocked(prev, s)) await notify(env, [o.driverId], 'dc_limit_reached', { limit: s.dcLimit, due: dcPayable(now_, s.dcPct, r.dc_credit, r.dc_fines_held, r.dc_kmfee).amount }, { url: '/#/driver/fees' });
   } catch { /* الإشعار مش لازم يوقّف إكمال الطلب */ }
 }
@@ -809,14 +820,15 @@ const ROUTES = {
     const direct = o.direct === true, prepaid = o.escrowStatus === 'held'; // مدفوع مقدماً أو دفع مباشر: السواق يبدأ فوراً (الحالة paid)
     const fineNow = direct && fineOn(await loadSettings(c.env)) ? await curFine(c.env, o.customerId) : null; // غرامة العميل وقت القبول (اللقطة اللي هتتحصّل)
     const pend = (await F.query(c.env, 'offers', { eq: { order_id: o.id }, limit: 100 })).filter((f) => f.status === 'pending');
-    const sCf = await loadSettings(c.env), cf = await cfCount(c.env, sCf, await F.get(c.env, `users/${c.uid}`), c.uid, o.price);
+    const sCf = await loadSettings(c.env), me = await F.get(c.env, `users/${c.uid}`), cf = await cfCount(c.env, sCf, me, c.uid, o.price), dc = dcCount(sCf, me, c.uid, o, collectedOf(o));
     await F.run(c.env, [
       ...cf.ops,
-      ...orderUpdate(c.env, o, { ...cf.patch, status: prepaid || direct ? 'paid' : 'accepted', ...(fineNow !== null ? { fineDue: fineNow } : {}), driverId: c.uid, driverName: u.name, driverPhone: u.phone, driverVehicle: u.vehicleType, driverVehiclePhoto: u.vehiclePhotoRef || null, acceptedAt: now(), ...(o.service !== 'passengers' ? { driverAgreedAt: now(), manifestHash: await manifestHash(o) } : {}) }, L(prepaid || direct ? 'paid' : 'accepted', c.uid, prepaid ? { note: 'accepted_prepaid' } : direct ? { note: 'accepted_direct' } : {})),
-      ...(slot ? [slot] : []),
+      ...orderUpdate(c.env, o, { ...cf.patch, ...dc.patch, status: prepaid || direct ? 'paid' : 'accepted', ...(fineNow !== null ? { fineDue: fineNow } : {}), driverId: c.uid, driverName: u.name, driverPhone: u.phone, driverVehicle: u.vehicleType, driverVehiclePhoto: u.vehiclePhotoRef || null, acceptedAt: now(), ...(o.service !== 'passengers' ? { driverAgreedAt: now(), manifestHash: await manifestHash(o) } : {}) }, L(prepaid || direct ? 'paid' : 'accepted', c.uid, prepaid ? { note: 'accepted_prepaid' } : direct ? { note: 'accepted_direct' } : {})),
+      ...dcSlot(slot, dc),
       ...pend.map((f) => F.patch(`offers/${f._id}`, { status: f.driver_id === c.uid ? 'withdrawn' : 'rejected', updated_at: now() })),
     ]);
     cfNotifyCrossed(c, sCf, c.uid, cf);
+    dcNotifyCrossed(c, sCf, c.uid, dc);
     bg(c, notify(c.env, [o.customerId], direct ? 'accepted_direct' : prepaid ? 'accepted_prepaid' : 'accepted', { driver: u.name, no: orderNo(o.id) }, { url: `/#/order/${o.id}` }));
     return { ok: true };
   },
@@ -869,15 +881,16 @@ const ROUTES = {
     const slot = await driverSlot(c.env, d.uid, await loadSettings(c.env), o.id); // السواق مشغول بطلب تاني؟ العميل يختار عرض غيره
     const others = (await F.query(c.env, 'offers', { eq: { order_id: o.id }, limit: 100 })).filter((r) => r.status === 'pending' && r._id !== f._id);
     const amountDue = Math.max(0, f.price - Math.min(o.discount || 0, f.price)); // لو فيه كوبون: الخصم يفضل مطبّق على السعر المتفق عليه
-    const sCf = await loadSettings(c.env), cf = await cfCount(c.env, sCf, d, d.uid, f.price);
+    const sCf = await loadSettings(c.env), cf = await cfCount(c.env, sCf, d, d.uid, f.price), dc = dcCount(sCf, d, d.uid, o, amountDue);
     await F.run(c.env, [
       F.patch(`offers/${f._id}`, { status: 'accepted', updated_at: now() }, f._ut), // شرط: العرض لسه معلّق
       ...cf.ops,
-      ...orderUpdate(c.env, o, { ...cf.patch, status: o.direct === true ? 'paid' : 'accepted', ...(o.direct === true && fineOn(await loadSettings(c.env)) ? { fineDue: await curFine(c.env, o.customerId) } : {}), driverId: d.uid, driverName: d.name, driverPhone: d.phone, driverVehicle: d.vehicle_type, driverVehiclePhoto: d.vehicle_photo_ref || null, acceptedAt: now(), price: f.price, amountDue, priceNegotiated: true, driverAgreedAt: f.agreed_at || null, manifestHash: f.manifest_hash || null }, L(o.direct === true ? 'paid' : 'accepted', c.uid, { note: 'offer', price: f.price })),
+      ...orderUpdate(c.env, o, { ...cf.patch, ...dc.patch, status: o.direct === true ? 'paid' : 'accepted', ...(o.direct === true && fineOn(await loadSettings(c.env)) ? { fineDue: await curFine(c.env, o.customerId) } : {}), driverId: d.uid, driverName: d.name, driverPhone: d.phone, driverVehicle: d.vehicle_type, driverVehiclePhoto: d.vehicle_photo_ref || null, acceptedAt: now(), price: f.price, amountDue, priceNegotiated: true, driverAgreedAt: f.agreed_at || null, manifestHash: f.manifest_hash || null }, L(o.direct === true ? 'paid' : 'accepted', c.uid, { note: 'offer', price: f.price })),
       ...others.map((r) => F.patch(`offers/${r._id}`, { status: 'rejected', updated_at: now() })),
-      ...(slot ? [slot] : []),
+      ...dcSlot(slot, dc),
     ]);
     cfNotifyCrossed(c, sCf, d.uid, cf);
+    dcNotifyCrossed(c, sCf, d.uid, dc);
     bg(c, notify(c.env, [d.uid], 'offer_accepted', { price: f.price, no: orderNo(o.id) }, { url: `/#/order/${o.id}` }));
     bg(c, notify(c.env, others.map((r) => r.driver_id), 'offer_rejected', { no: orderNo(o.id) }, { url: '/#/driver' }));
     return { ok: true };
@@ -2056,10 +2069,10 @@ const ROUTES = {
       F.query(c.env, 'dc_pay', { eq: { driver_id: c.uid }, limit: 100 }),
       F.query(c.env, `dc_ledger/${c.uid}/entries`, { order: ['at', 'desc'], limit: 15 }),
     ]);
-    const gross = r?.dc_gross || 0, list = pays.sort(byDesc('created_at')), pb = dcPayable(gross, s.dcPct, r?.dc_credit, r?.dc_fines_held, r?.dc_kmfee);
+    const gross = Math.max(0, r?.dc_gross || 0), carry = Math.max(0, -(r?.dc_gross || 0)), list = pays.sort(byDesc('created_at')), pb = dcPayable(gross, s.dcPct, r?.dc_credit, r?.dc_fines_held, r?.dc_kmfee);
     const pending = list.find((x) => x.status === 'pending') || null;
     return {
-      enabled: s.dcEnabled, pct: s.dcPct, limit: s.dcLimit, perKm: s.dcPerKm, km: r?.dc_km || 0, kmFee: r?.dc_kmfee || 0, kmTotal: r?.km_total || 0, gross, due: pb.amount, commission: pb.commission, credit: r?.dc_credit || 0, creditUsed: pb.creditUsed, finesHeld: pb.fines, blocked: dcBlocked(gross, s),
+      enabled: s.dcEnabled, pct: s.dcPct, limit: s.dcLimit, perKm: s.dcPerKm, km: r?.dc_km || 0, kmFee: r?.dc_kmfee || 0, kmTotal: r?.km_total || 0, gross, carry, due: pb.amount, commission: pb.commission, credit: r?.dc_credit || 0, creditUsed: pb.creditUsed, finesHeld: pb.fines, blocked: dcBlocked(gross, s),
       pay: { instapay: s.instapay, wallet: s.dcPay }, pending: pending && dcPayOut(pending),
       history: list.filter((x) => x.status !== 'pending').slice(0, 10).map(dcPayOut),
       entries: entries.map((e) => ({ orderId: e.order_id, gross: e.gross, at: e.at })),
@@ -2069,14 +2082,14 @@ const ROUTES = {
     const u = await need(c, ['driver']);
     const s = await loadSettings(c.env);
     if (!s.dcEnabled) throw new HttpError(403, 'dc_off');
-    const r = await F.get(c.env, `users/${c.uid}`), gross = r?.dc_gross || 0, pb = dcPayable(gross, s.dcPct, r?.dc_credit, r?.dc_fines_held, r?.dc_kmfee), amount = pb.amount;
+    const r = await F.get(c.env, `users/${c.uid}`), gross = Math.max(0, r?.dc_gross || 0), pb = dcPayable(gross, s.dcPct, r?.dc_credit, r?.dc_fines_held, r?.dc_kmfee), amount = pb.amount;
     if (amount <= 0) {
       if (gross <= 0 && !(r?.dc_kmfee > 0) && !(r?.dc_fines_held > 0)) throw new HttpError(409, 'nothing_due');
       // العمولة كلها اتغطّت برصيد التعويض: بتتسوّى فوراً من غير تحويل (والحساب يرجع يقبل طلبات)
       const idc = newId(), tc = now();
       try {
         await F.run(c.env, [
-          F.patch(`users/${c.uid}`, { dc_gross: 0, dc_km: 0, dc_kmfee: 0, dc_credit: Math.max(0, (r.dc_credit || 0) - pb.creditUsed), updated_at: tc }, r._ut),
+          F.patch(`users/${c.uid}`, { dc_gross: (r.dc_gross || 0) - gross, dc_km: 0, dc_kmfee: 0, dc_credit: Math.max(0, (r.dc_credit || 0) - pb.creditUsed), updated_at: tc }, r._ut),
           F.create(`dc_pay/${idc}`, { id: idc, driver_id: c.uid, driver_name: u.companyName || u.name, gross, km: r.dc_km || 0, km_fee: r.dc_kmfee || 0, pct: s.dcPct, amount: 0, commission: pb.commission, credit_used: pb.creditUsed, fines_held: 0, method: 'credit', reference: 'credit', ref_key: null, proof: null, status: 'paid', note: 'covered_by_credit', created_at: tc, decided_at: tc, decided_by: 'system' }),
         ]);
       } catch (e) { throw e.code === 'conflict' ? new HttpError(409, 'dc_conflict') : e; }
@@ -2120,7 +2133,7 @@ const ROUTES = {
     if (c.body.action === 'confirm') {
       const ur = await F.get(c.env, `users/${p.driver_id}`);
       if (!ur) throw new HttpError(404, 'not_found');
-      const left = Math.max(0, (ur.dc_gross || 0) - p.gross); // بنخصم المبلغ اللي اتحسب وقت الطلب بالظبط (أي طلب خلص بعده يفضل محسوب)
+      const left = (ur.dc_gross || 0) - p.gross; // بنخصم المبلغ اللي اتحسب وقت الطلب بالظبط (أي طلب اتقبل بعده يفضل محسوب). لو طلب مدفوع عمولته اتلغى قبل التأكيد/بعده الرصيد بيبقى سالب = رصيد للسواق بيتخصم من مكسبه الجاي (مابيضيعش)
       await F.run(c.env, [
         F.patch(`dc_pay/${p.id}`, { status: 'paid', note, decided_at: t, decided_by: admin.uid }, p._ut),
         F.patch(`users/${p.driver_id}`, { dc_gross: left, dc_km: Math.max(0, Math.round(((ur.dc_km || 0) - (p.km || 0)) * 10) / 10), dc_kmfee: Math.max(0, (ur.dc_kmfee || 0) - (p.km_fee || 0)), dc_credit: Math.max(0, (ur.dc_credit || 0) - (p.credit_used || 0)), dc_fines_held: Math.max(0, (ur.dc_fines_held || 0) - (p.fines_held || 0)), dc_paid_total: (ur.dc_paid_total || 0) + p.amount, updated_at: t }, ur._ut),
