@@ -10,10 +10,11 @@ import { renderLogin, renderRegister, renderForgot, renderStatus } from './pages
 import { initEstimate } from './pages/estimate-widget.js';
 import { showLanding, hideLanding, lpPublicPricing } from './landing.js';
 import { initErrorReporting } from './report.js';
+import { loadLeaflet } from './leaflet-loader.js';
 // رسالة الفشل الصادقة: «مفيش اتصال» بس لو الشبكة فعلاً وقعت أو تحميل ملف فشل؛ أي خطأ تاني بيتعرض بكوده عشان نعرف السبب الحقيقي (بدل ما كل حاجة تتسمّى «مفيش اتصال»)
-const netErr = (e) => e?.code === 'network' || /Failed to fetch|dynamically imported|Load failed|NetworkError|leaflet/i.test(e?.message || '');
-const failWhere = (e) => (e?.route ? 'api/' + e.route : String(e?.message || '').match(/\/(?:js|vendor)\/[^\s"')]+/)?.[0] || (e?.message === 'leaflet' ? 'leaflet' : '') || (navigator.onLine === false ? 'offline' : '')).slice(0, 70);
-const failText = (e) => (netErr(e) ? t('err.network') + (failWhere(e) ? ` (${failWhere(e)})` : '') : `${errMsg(e)} (${String(e?.code || e?.name || 'error').replace(/[^\w./-]/g, '').slice(0, 40)})`);
+const netErr = (e) => e?.code === 'network' || /Failed to fetch|dynamically imported|Load failed|NetworkError/i.test(e?.message || ''); // «leaflet» مش من الشبكة: فشل ملف الخريطة بيتعرض برسالته هو مش «مفيش اتصال بالسيرفر»
+const failWhere = (e) => (e?.route ? 'api/' + e.route : String(e?.message || '').match(/\/(?:js|vendor)\/[^\s"')]+/)?.[0] || (navigator.onLine === false ? 'offline' : '')).slice(0, 70);
+const failText = (e) => e?.message === 'leaflet' ? `${t('map.unavailable')} (${window.__leafletWhy || 'leaflet'})` : (netErr(e) ? t('err.network') + (failWhere(e) ? ` (${failWhere(e)})` : '') : `${errMsg(e)} (${String(e?.code || e?.name || 'error').replace(/[^\w./-]/g, '').slice(0, 40)})`);
 const isInstalledApp = () => window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
 
 // تثبيت كتطبيق: لازم نلقط beforeinstallprompt بدري (بيجي مرة واحدة)، والواجهة نفسها في install.js بتتحمّل وقت الخمول
@@ -24,10 +25,8 @@ window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); wind
 { const ac = document.getElementById('appcss'); if (ac) ac.media = 'all'; }
 
 // الصفحات التقيلة (الأدمن، السواق، الطلب...) بتتحمّل عند أول دخول عليها بس: الزائر والصفحة الرئيسية ما بيحمّلوهاش. بتفضل ترجّع دالة تنضيف زي ما كانت.
-let leafletP = null; // Leaflet (الخرائط) بيتحمّل بس لما صفحة محتاجاه، مش على الصفحة الرئيسية
-const loadLeaflet = () => window.L?.map ? Promise.resolve() : // window.L?.map مش window.L بس: lenis.min.js بيسرّب متغيّر عالمي اسمه L (function) فكان بيتفسّر غلط إن Leaflet اتحمّل
-   (leafletP ||= new Promise((ok, no) => { if (!document.querySelector('link[data-leaflet]')) { const lk = document.createElement('link'); lk.rel = 'stylesheet'; lk.href = '/vendor/leaflet-1.9.4/leaflet.css'; lk.dataset.leaflet = '1'; document.head.appendChild(lk); }
-  const sc = document.createElement('script'); sc.src = '/vendor/leaflet-1.9.4/leaflet.js'; sc.onload = ok; sc.onerror = () => { leafletP = null; no(new Error('leaflet')); }; document.head.appendChild(sc); }));
+// Leaflet (الخرائط) بيتحمّل بس لما صفحة محتاجاه (leaflet-loader.js): بيتحقق إنه اشتغل ويعيد المحاولة بعنوان جديد، ولو فشل بيسجّل السبب في window.__leafletWhy
+window.__loadLeaflet = loadLeaflet;
 const lazy = (load, name, map = false) => (...args) => {
   let inner = null, dead = false;
   if (args[0] instanceof Element) render(args[0], spinner());
@@ -38,12 +37,12 @@ const lazy = (load, name, map = false) => (...args) => {
   return () => { dead = true; if (typeof inner === 'function') inner(); };
 };
 const renderCustomerHome = lazy(() => import('./pages/customer.js'), 'renderCustomerHome'); // «طلباتي» قايمة بس: مفيش خريطة، فمبنستناش Leaflet (≈150KB) قبل الرسم
-const renderNewOrder = lazy(() => import('./pages/customer.js'), 'renderNewOrder', true);
+const renderNewOrder = lazy(() => import('./pages/customer.js'), 'renderNewOrder', 'optional'); // الخريطة اختيارية: من غيرها العميل يبحث بالاسم/العناوين المحفوظة/موقعه الحالي
 const renderOrder = lazy(() => import('./pages/order.js'), 'renderOrder', 'optional'); // الخريطة اختيارية هنا: لو ماتحمّلتش الصفحة بتشتغل من غير خريطة
 const renderReceipt = lazy(() => import('./pages/receipt.js'), 'renderReceipt');
 const renderDriver = lazy(() => import('./pages/driver.js'), 'renderDriver'); // صفحات السواق (الطلبات المتاحة/شغلي) مابتستخدمش Leaflet: كانت معلّمة «خريطة» بالغلط فلو ملف الخريطة فشل تتعطّل كلها
 const renderAdmin = lazy(() => import('./pages/admin.js'), 'renderAdmin');
-const renderAccount = lazy(() => import('./pages/account.js'), 'renderAccount', true);
+const renderAccount = lazy(() => import('./pages/account.js'), 'renderAccount', 'optional'); // الخريطة اختيارية في نافذة العنوان: الصفحة كلها (بياناتي وعناويني) ماتتعطّلش لو ملف الخريطة فشل
 const renderTrack = lazy(() => import('./pages/track.js'), 'renderTrack', 'optional');
 const renderDriverDash = lazy(() => import('./pages/driver-dash.js'), 'renderDriverDash');
 const renderLegal = lazy(() => import('./pages/legal.js'), 'renderLegal');

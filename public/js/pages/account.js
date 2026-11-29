@@ -5,11 +5,13 @@ import { state } from '../state.js';
 import { t, setLang, applyI18n, getLang } from '../i18n.js';
 import { $, $$, html, render, toast, busy, confirmDialog, openModal, spinner, fmtDate, fmtMoney, errMsg } from '../ui.js';
 import { createMap, pinIcon, geocode, reverse } from '../map.js';
+import { getPos } from '../geo.js';
 import { enablePush, pushSupport } from '../push.js';
 import { auth, EmailAuthProvider, reauthenticateWithCredential, updatePassword } from '../firebase.js';
 
 /** نافذة إضافة/تعديل عنوان على الخريطة. بترجّع العنوان أو null لو اتلغت. */
 function openAddressModal(existing) {
+  const hasMap = !!window.L?.map; // الخريطة اختيارية: لو ملفها ماتحمّلش العنوان يتحدد بالبحث أو بموقعك الحالي
   return new Promise((resolve) => {
     const { el, close } = openModal(html`<div class="stack">
       <h3>${existing ? t('account.editAddr') : t('account.addAddr')}</h3>
@@ -17,23 +19,30 @@ function openAddressModal(existing) {
       <div class="row"><input id="aq" class="grow" placeholder="${t('new.search')}"><button type="button" class="btn ghost" id="aqbtn">${t('common.search')}</button></div>
       <div id="ares"></div>
       <label class="f">${t('account.addrAddress')}<input id="aaddr" maxlength="200" value="${existing?.address || ''}"></label>
-      <p class="hint">${t('account.pickMap')}</p>
-      <div id="amap" class="map" style="height:220px"></div>
+      ${hasMap ? html`<p class="hint">${t('account.pickMap')}</p><div id="amap" class="map" style="height:220px"></div>`
+        : html`<p class="hint">${t('map.unavailable2')}</p><div class="row"><button type="button" class="btn ghost sm" id="agps">${t('map.useMyLoc')}</button></div>`}
       <p class="err" id="aerr" role="alert"></p>
       <div class="row end"><button type="button" class="btn ghost" data-v="0">${t('common.cancel')}</button><button type="button" class="btn primary" data-v="1">${t('account.saveAddr')}</button></div>
     </div>`);
 
     const hasPt = existing && Number.isFinite(existing.lat) && Number.isFinite(existing.lng);
     let pt = hasPt ? { lat: existing.lat, lng: existing.lng } : null;
-    const map = createMap($('#amap', el), hasPt ? { center: [pt.lat, pt.lng], zoom: 15 } : {});
+    const map = hasMap ? createMap($('#amap', el), hasPt ? { center: [pt.lat, pt.lng], zoom: 15 } : {}) : null;
     let marker = null;
     const setPt = (lat, lng) => {
       pt = { lat, lng };
+      if (!map) return;
       if (!marker) { marker = L.marker([lat, lng], { icon: pinIcon('a'), draggable: true }).addTo(map); marker.on('dragend', () => { const ll = marker.getLatLng(); setPt(ll.lat, ll.lng); fillAddr(); }); }
       else marker.setLatLng([lat, lng]);
     };
     if (hasPt) setPt(pt.lat, pt.lng);
-    map.on('click', (e) => { setPt(e.latlng.lat, e.latlng.lng); fillAddr(); });
+    map?.on('click', (e) => { setPt(e.latlng.lat, e.latlng.lng); fillAddr(); });
+    $('#agps', el)?.addEventListener('click', async (ev) => { // من غير خريطة: موقعك الحالي
+      const b = ev.currentTarget; b.disabled = true;
+      try { const p = await getPos(); setPt(p.lat, p.lng); $('#aerr', el).textContent = ''; b.textContent = '✓ ' + t('map.useMyLoc'); fillAddr(); }
+      catch (e) { $('#aerr', el).textContent = errMsg(e); }
+      finally { b.disabled = false; }
+    });
     async function fillAddr() {
       if (!pt) return;
       const a = await reverse(pt.lat, pt.lng);
@@ -47,7 +56,7 @@ function openAddressModal(existing) {
       render(box, res.length ? html`<div class="results">${res.map((r, i) => html`<button type="button" data-i="${i}">${r.name}</button>`)}</div>` : html`<p class="hint">${t('new.noResults')}</p>`);
       box.onclick = (ev) => {
         const b = ev.target.closest('[data-i]'); if (!b) return; const r = res[+b.dataset.i];
-        map.setView([r.lat, r.lng], 15); setPt(r.lat, r.lng); $('#aaddr', el).value = r.name.split('،').slice(0, 3).join('،'); render(box, ''); fillAddr();
+        map?.setView([r.lat, r.lng], 15); setPt(r.lat, r.lng); $('#aaddr', el).value = r.name.split('،').slice(0, 3).join('،'); render(box, ''); fillAddr();
       };
     };
     $('#aqbtn', el).addEventListener('click', runSearch);

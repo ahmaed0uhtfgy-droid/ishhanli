@@ -4,6 +4,7 @@ import { state } from '../state.js';
 import { t } from '../i18n.js';
 import { $, $$, html, raw, render, toast, errMsg, busy, spinner, skeleton, waybill, orderNo, fmtMoney, fmtNum, fmtDate, label, confirmDialog, promptDialog } from '../ui.js';
 import { createMap, pinIcon, geocode, reverse, drawRoute } from '../map.js';
+import { getPos } from '../geo.js';
 import { uploadImage } from '../storage.js';
 import { recommendVehicle, VEHICLE_KEYS } from '../estimate.js';
 import { vehicleSvg } from '../vehicles.js';
@@ -47,6 +48,7 @@ export function renderNewOrder(el) {
   let vpick = null;
   const pts = {}; let mode = 'pickup', service = 'cargo', quote = null, qTimer = null, qSeq = 0;
   const saved = Array.isArray(state.profile?.addresses) ? state.profile.addresses : [];
+  const hasMap = !!window.L?.map; // الخريطة اختيارية: من غيرها بنحدد النقط بالبحث/العناوين المحفوظة/الموقع الحالي والطلب يتبعت عادي
 
   render(el, html`<div class="page-head"><h1>${t('nav.newOrder')}</h1></div>${state.profile?.fineDue > 0 ? html`<div class="action bad"><p>${t('fine.newOrderNote', { fine: fmtMoney(state.profile.fineDue) })}</p></div>` : ''}
   <details class="howto card"><summary>${t('howto.summary')}</summary>${welcomeCard({ cta: false })}</details>
@@ -54,7 +56,7 @@ export function renderNewOrder(el) {
     <form id="f" class="card stack" novalidate>
       ${S.passengersEnabled && classes.length ? html`<div><div class="seg" role="group" aria-label="${t('new.serviceLabel')}"><button type="button" data-svc="cargo" class="on">${t('service.cargo')}</button><button type="button" data-svc="passengers">${t('service.passengers')}</button></div></div>` : ''}
       <div><div class="seg" role="group" aria-label="${t('new.pickMode')}"><button type="button" data-mode="pickup" class="on">${t('order.pickup')}</button><button type="button" data-mode="dropoff">${t('order.dropoff')}</button></div>
-        <p class="hint">${t('new.mapHint')}</p></div>
+        <p class="hint">${hasMap ? t('new.mapHint') : t('map.unavailable2')}</p></div>
       <div><div class="row"><input id="q" class="grow" placeholder="${t('new.search')}" aria-label="${t('new.search')}"><button type="button" class="btn ghost" id="qbtn">${t('common.search')}</button></div><div id="results"></div></div>
       ${saved.length ? html`<div class="grid-2">
         <label class="f">${t('account.pickSaved')}<select id="sA"><option value="">—</option>${saved.map((x, i) => html`<option value="${i}">${x.label}</option>`)}</select></label>
@@ -94,18 +96,18 @@ export function renderNewOrder(el) {
       <button class="btn primary block" type="submit" id="submit">${t('new.submit')}</button>
       <p class="hint" id="progress"></p>
     </form>
-    <div class="map-col"><div id="map" class="map tall"></div><p id="routeInfo" class="muted small" aria-live="polite"></p></div>
+    <div class="map-col">${hasMap ? html`<div id="map" class="map tall"></div>` : html`<div class="card stack"><button type="button" class="btn ghost" id="gpsBtn">${t('map.useMyLoc')}</button></div>`}<p id="routeInfo" class="muted small" aria-live="polite"></p></div>
   </div>`);
 
   const f = $('#f', el), quoteBox = $('#quote', el), err = $('#err', el);
-  const map = createMap($('#map', el));
+  const map = hasMap ? createMap($('#map', el)) : null;
   const markers = {}, addrInput = { pickup: f.pAddr, dropoff: f.dAddr };
   const setMode = (m) => { mode = m; el.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === m)); };
 
   function setPoint(kind, lat, lng, address) {
     pts[kind] = { lat, lng, address: address ?? pts[kind]?.address ?? '' };
     if (address !== undefined) addrInput[kind].value = address;
-    if (!markers[kind]) {
+    if (!map) { /* من غير خريطة: النقطة بتتسجّل بس */ } else if (!markers[kind]) {
       markers[kind] = L.marker([lat, lng], { icon: pinIcon(kind === 'pickup' ? 'a' : 'b'), draggable: true }).addTo(map);
       markers[kind].on('dragend', async () => { const ll = markers[kind].getLatLng(); setPoint(kind, ll.lat, ll.lng, ''); fillAddress(kind); });
     } else markers[kind].setLatLng([lat, lng]);
@@ -113,11 +115,11 @@ export function renderNewOrder(el) {
     scheduleQuote();
   }
   // مسار على الطريق من الاستلام للتسليم (بيتحدّث لما أي نقطة تتغيّر)، مع المسافة والزمن تحت الخريطة
-  const routeGroup = L.layerGroup().addTo(map); let routeTimer = null, routeSeq = 0;
+  const routeGroup = map ? L.layerGroup().addTo(map) : null; let routeTimer = null, routeSeq = 0;
   function paintRoute() {
-    clearTimeout(routeTimer); routeGroup.clearLayers();
+    clearTimeout(routeTimer); routeGroup?.clearLayers();
     const info = $('#routeInfo', el); if (info) info.textContent = '';
-    if (!(pts.pickup && pts.dropoff)) return;
+    if (!map || !(pts.pickup && pts.dropoff)) return;
     const seq = ++routeSeq;
     routeTimer = setTimeout(async () => {
       const a = [pts.pickup.lat, pts.pickup.lng], b = [pts.dropoff.lat, pts.dropoff.lng];
@@ -130,14 +132,14 @@ export function renderNewOrder(el) {
     const { lat, lng } = pts[kind], a = await reverse(lat, lng);
     if (a && pts[kind] && pts[kind].lat === lat && pts[kind].lng === lng && !addrInput[kind].value) { pts[kind].address = a; addrInput[kind].value = a; }
   }
-  map.on('click', (e) => { const kind = mode; setPoint(kind, e.latlng.lat, e.latlng.lng, ''); fillAddress(kind); if (kind === 'pickup' && !pts.dropoff) setMode('dropoff'); });
+  map?.on('click', (e) => { const kind = mode; setPoint(kind, e.latlng.lat, e.latlng.lng, ''); fillAddress(kind); if (kind === 'pickup' && !pts.dropoff) setMode('dropoff'); });
   el.addEventListener('click', (e) => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); });
   f.pAddr.addEventListener('input', () => { if (pts.pickup) pts.pickup.address = f.pAddr.value; });
   f.dAddr.addEventListener('input', () => { if (pts.dropoff) pts.dropoff.address = f.dAddr.value; });
 
   // عناوين محفوظة: تعبئة الاستلام/التسليم بضغطة
   if (saved.length) {
-    const useSaved = (kind, i) => { const a = saved[i]; if (!a || !Number.isFinite(a.lat) || !Number.isFinite(a.lng)) return; map.setView([a.lat, a.lng], Math.max(map.getZoom(), 13)); setPoint(kind, a.lat, a.lng, a.address); };
+    const useSaved = (kind, i) => { const a = saved[i]; if (!a || !Number.isFinite(a.lat) || !Number.isFinite(a.lng)) return; map?.setView([a.lat, a.lng], Math.max(map.getZoom(), 13)); setPoint(kind, a.lat, a.lng, a.address); };
     $('#sA', el).addEventListener('change', (e) => { if (e.target.value !== '') useSaved('pickup', +e.target.value); });
     $('#sB', el).addEventListener('change', (e) => { if (e.target.value !== '') useSaved('dropoff', +e.target.value); });
   }
@@ -150,10 +152,16 @@ export function renderNewOrder(el) {
     render(box, res.length ? html`<div class="results">${res.map((r, i) => html`<button type="button" data-i="${i}">${r.name}</button>`)}</div>` : html`<p class="hint">${t('new.noResults')}</p>`);
     box.onclick = (ev) => {
       const b = ev.target.closest('[data-i]'); if (!b) return; const r = res[+b.dataset.i];
-      map.setView([r.lat, r.lng], 15); setPoint(mode, r.lat, r.lng, r.name.split('،').slice(0, 3).join('،')); if (mode === 'pickup' && !pts.dropoff) setMode('dropoff'); render(box, '');
+      map?.setView([r.lat, r.lng], 15); setPoint(mode, r.lat, r.lng, r.name.split('،').slice(0, 3).join('،')); if (mode === 'pickup' && !pts.dropoff) setMode('dropoff'); render(box, '');
     };
   };
   $('#qbtn', el).addEventListener('click', runSearch);
+  $('#gpsBtn', el)?.addEventListener('click', async (ev) => { // من غير خريطة: موقعك الحالي للنقطة المختارة (استلام/تسليم)
+    const b = ev.currentTarget; b.disabled = true;
+    try { const p = await getPos(), kind = mode; setPoint(kind, p.lat, p.lng, ''); fillAddress(kind); if (kind === 'pickup' && !pts.dropoff) setMode('dropoff'); err.textContent = ''; }
+    catch (e) { err.textContent = errMsg(e); }
+    finally { b.disabled = false; }
+  });
   $('#q', el).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runSearch(); } });
 
   // عرض السعر التلقائي (بيتحسب على السيرفر — مش ممكن العميل يتلاعب فيه)
@@ -257,5 +265,5 @@ export function renderNewOrder(el) {
     });
   });
 
-  return () => { clearTimeout(qTimer); urls.forEach(URL.revokeObjectURL); map.remove(); };
+  return () => { clearTimeout(qTimer); urls.forEach(URL.revokeObjectURL); map?.remove(); };
 }

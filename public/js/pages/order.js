@@ -69,7 +69,16 @@ export function renderOrder(el, id) {
       ${r ? html`<div class="route-chip"><b>${r.km.toFixed(1)} ${t('map.km')}</b> · ${t('map.about')} <b>${r.min} ${t('map.min')}</b></div>` : ''}
       <div class="row wrap map-btns"><a class="btn ghost sm" target="_blank" rel="noopener" href="${gmapsLink(a[0], a[1])}">${t('map.navPickup')}</a><a class="btn ghost sm" target="_blank" rel="noopener" href="${gmapsLink(b[0], b[1])}">${t('map.navDropoff')}</a></div>`);
     if (!window.L?.map) { // ملف الخريطة (Leaflet) ماتحمّلش: بنعرض بيانات الرحلة وأزرار الملاحة (جوجل ماب) من غير الخريطة بدل ما الصفحة كلها تتعطّل
-      mapOff = true; const m = $('#map', el); if (m) m.textContent = t('map.unavailable'); paint(null); return;
+      mapOff = true; const m = $('#map', el);
+      if (m) { // رسالة + سبب الفشل + زر يحاول يحمّل الخريطة تاني من غير ما الصفحة تتعطّل
+        render(m, html`<p>${t('map.unavailable')} <span class="muted small" dir="ltr" id="mapWhy">${window.__leafletWhy ? `(${window.__leafletWhy})` : ''}</span></p><button type="button" class="btn ghost sm" id="mapRetry">${t('map.retryMap')}</button>`);
+        $('#mapRetry', m)?.addEventListener('click', async (ev) => {
+          const b = ev.currentTarget; b.disabled = true;
+          try { await window.__loadLeaflet?.(); } catch { /* السبب اتسجّل في __leafletWhy */ }
+          if (window.L?.map && order) { mapOff = false; m.textContent = ''; drawMap(order); } else { b.disabled = false; const w = $('#mapWhy', m); if (w) w.textContent = window.__leafletWhy ? `(${window.__leafletWhy})` : ''; }
+        });
+      }
+      paint(null); return;
     }
     map = createMap($('#map', el), { center: [o.pickup.lat, o.pickup.lng], zoom: 12 });
     L.marker(a, { icon: pinIcon('a') }).addTo(map).bindTooltip(t('order.pickup'), { permanent: true, direction: 'top', offset: [0, -42], className: 'pin-tip' });
