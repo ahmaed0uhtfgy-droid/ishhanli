@@ -1,5 +1,5 @@
 import { vehicleSelect, wireVehicleSelect } from '../vpicker.js';
-import { api, poll } from '../api.js';
+import { api, poll, etagApi } from '../api.js';
 import { gpoll } from '../sync.js';
 import { state } from '../state.js';
 import { t } from '../i18n.js';
@@ -114,8 +114,9 @@ function available(body) {
     render(list, html`${meta.radiusKm ? html`<p class="hint">${t('driver.radiusNote', { km: fmtNum(meta.radiusKm) })}</p>` : ''}${rows.length ? html`${rows.map((o) => waybill(o))}` : html`<div class="empty">${t(meta.needLocation ? 'driver.needLocation' : 'driver.noneAvail')}</div>`}`);
   };
   sel.addEventListener('change', paint);
-  const fetchList = async () => { if (!cachedPos()) await getPos().catch(() => null); const loc = cachedPos(); return api('orders/list', { scope: 'available', ...(loc ? { loc } : {}) }); };
-  return gpoll(['orders'], fetchList, 10000, ({ orders, needLocation, radiusKm }) => {
+  const feedApi = etagApi('orders/list', () => { const loc = cachedPos(); return { scope: 'available', ...(loc ? { loc } : {}) }; }); // etag: الطلبات المتاحة ما بتتقرأش لو ماتغيّرتش (والموقع جزء من الـetag)
+  const fetchList = async () => { if (!cachedPos()) await getPos().catch(() => null); return feedApi(); };
+  return gpoll(['orders'], fetchList, () => (driverOnline ? 10000 : 30000), ({ orders, needLocation, radiusKm }) => { // غير متاح = أبطأ (مش مستني طلب)
     meta = { needLocation: needLocation === true, radiusKm: radiusKm || 0 };
     if (seen) {
       const fresh = orders.filter((o) => !seen.has(o.id));
@@ -129,11 +130,11 @@ function available(body) {
 
 // ---------- شغلي ----------
 function jobs(body) {
-  const prev = new Map(); let first = true;
-  return gpoll(['orders'], () => api('orders/list', { scope: 'mine' }), 15000, ({ orders: rows }) => {
+  const prev = new Map(); let first = true, hasActive = true; // من غير شغل شغّال = تحديث أبطأ
+  return gpoll(['orders'], etagApi('orders/list', { scope: 'mine' }), () => (hasActive ? 15000 : 45000), ({ orders: rows }) => {
     for (const o of rows) { const p = prev.get(o.id); if (!first && p && p !== o.status) toast(`${orderNo(o.id)} — ${t('status.' + o.status)}`); prev.set(o.id, o.status); }
     first = false;
-    const done = ['completed', 'cancelled', 'resolved'], act = rows.filter((o) => !done.includes(o.status)), old = rows.filter((o) => done.includes(o.status));
+    const done = ['completed', 'cancelled', 'resolved'], act = rows.filter((o) => !done.includes(o.status)), old = rows.filter((o) => done.includes(o.status)); hasActive = act.length > 0;
     render(body, rows.length ? html`<div class="stack">${act.length ? html`<h3>${t('driver.active')}</h3>${act.map((o) => waybill(o))}` : ''}${old.length ? html`<h3>${t('driver.history')}</h3>${old.map((o) => waybill(o))}` : ''}</div>` : html`<div class="empty">${t('driver.noJobs')}</div>`);
   }, { dedupe: true, onError });
 }

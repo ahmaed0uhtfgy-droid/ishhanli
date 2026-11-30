@@ -630,6 +630,20 @@ const ROUTES = {
     let rows;
     const cap = (await loadSettings(c.env)).ordersListLimit; // من الأدمن (الإعدادات)
     const mine = u.role === 'customer' || (u.role === 'admin' && c.body.scope === 'mine'); // الأدمن كعميل: طلباته هو بس
+    // ETag (توفير قراءات): عدّاد القايمة = عدد الطلبات + مجموع version (كل تعديل على طلب بيزوّد version).
+    // لو العميل بعت etag بنحسب العدّاد بقراءة واحدة (aggregation) ولو طابق نرد notModified من غير ما نقرا الطلبات. من غير etag (أول فتح) بنحسبه من الصفوف اللي اتقرت فعلاً من غير قراءة زيادة.
+    // العميل اللي عنده طلب مفتوح بنجيب له القايمة كاملة دايماً (عدد العروض المعلّقة في collection تانية). السواق: الموقع ونطاق البحث جزء من الـetag.
+    const drvMine = u.role === 'driver' && c.body.scope === 'mine';
+    const etagOn = (mine || u.role === 'driver') && !c.body.status && !String(c.body.q ?? '').trim();
+    const filt = mine ? { customer_id: c.uid } : drvMine ? { driver_id: c.uid } : { status: 'open' };
+    let etag = null, locKey = '';
+    if (etagOn && u.role === 'driver' && !drvMine && cap > 0) { const s0 = await loadSettings(c.env); if (s0.jobsRadiusKm > 0) { const me = await driverLoc(c); locKey = `${me ? `${me.lat.toFixed(3)},${me.lng.toFixed(3)}` : 'x'}@${s0.jobsRadiusKm}`; } }
+    const aggTag = async () => { const a = await F.aggregate(c.env, 'orders', { eq: filt }, { n: ['count'], v: ['sum', 'version'] }); return `${a.n}.${a.v}.${locKey}`; };
+    if (etagOn && c.body.etag) {
+      const [tag, openMine] = await Promise.all([aggTag(), mine ? F.count(c.env, 'orders', { eq: { customer_id: c.uid, status: 'open' } }) : 0]);
+      etag = tag;
+      if (c.body.etag === tag && !openMine) return { notModified: true };
+    }
     if (mine) rows = (await F.query(c.env, 'orders', { eq: { customer_id: c.uid }, limit: cap })).sort(byDesc('created_at'));
     else if (u.role === 'driver') {
       rows = c.body.scope === 'mine'
@@ -661,7 +675,8 @@ const ROUTES = {
         out.forEach((o) => { o.offerCount = m[o.id] || 0; });
       }
     }
-    return { orders: out, ...extra };
+    if (etagOn && !etag) etag = rows.length < cap ? `${rows.length}.${rows.reduce((t, r) => t + (Number(r.version) || 0), 0)}.${locKey}` : await aggTag(); // القايمة كاملة (أقل من الحد) = العدّاد من الصفوف نفسها؛ لو وصلت للحد نحسبه بالـaggregation
+    return { orders: out, ...extra, ...(etag ? { etag } : {}) };
   },
 
   async 'orders/get'(c) {
@@ -928,7 +943,12 @@ const ROUTES = {
     const old = rows.slice(60); if (old.length) await F.run(c.env, old.map((r) => F.del(`inbox/${r._id}`))); // نحتفظ بآخر 60 بس
     const lang = (await F.get(c.env, `users/${c.uid}`))?.lang === 'en' ? 'en' : 'ar';
     const items = rows.slice(0, 40).map((r) => { let v = {}; try { v = JSON.parse(r.vars || '{}'); } catch { /* تالف */ } const m = renderMsg(r.type, lang, v); return m && { id: r._id, type: r.type, title: m.title, body: m.body, url: r.url || '/', at: r.at, read: r.read === true }; }).filter(Boolean);
-    return { items, unread: rows.filter((r) => r.read !== true).length };
+    return { items, unread: rows.filter((r) => r.read !== true).length, total: Math.min(rows.length, 60) };
+  },
+  // استطلاع الجرس الرخيص: عدّادين (aggregation = قراءتين) بدل قراءة كل الإشعارات (لحد 60 مستند) كل 45 ثانية من كل جهاز. الواجهة بتجيب القايمة بس لو العدد اتغيّر.
+  async 'inbox/count'(c) {
+    const [unread, total] = await Promise.all([F.count(c.env, 'inbox', { eq: { uid: c.uid, read: false } }), F.count(c.env, 'inbox', { eq: { uid: c.uid } })]);
+    return { unread, total };
   },
   async 'inbox/read'(c) {
     const id = c.body.id ? str(c.body.id, 10, 64) : null;

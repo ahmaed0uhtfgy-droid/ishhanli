@@ -1,4 +1,4 @@
-import { api, poll } from '../api.js';
+import { api, poll, etagApi } from '../api.js';
 import { gpoll } from '../sync.js';
 import { state } from '../state.js';
 import { t } from '../i18n.js';
@@ -31,7 +31,9 @@ export function renderCustomerHome(el) {
     } catch (err) { toast(errMsg(err), true); }
   };
   el.addEventListener('click', onFine); loadFines();
-  const stop = gpoll(['orders'], () => api('orders/list', state.profile.role === 'admin' ? { scope: 'mine' } : {}), 15000, ({ orders }) => {
+  let active = true; // عميل من غير طلب شغّال بيتحدّث أبطأ (توفير كوتا)؛ etag = قايمة الطلبات ما بتتقرأش من Firestore لو ماتغيّرتش
+  const stop = gpoll(['orders'], etagApi('orders/list', () => (state.profile.role === 'admin' ? { scope: 'mine' } : {})), () => (active ? 15000 : 45000), ({ orders }) => {
+    active = orders.some((o) => !['completed', 'cancelled', 'resolved'].includes(o.status));
     for (const o of orders) { const p = prev.get(o.id); if (!first && p && p !== o.status) toast(`${orderNo(o.id)} — ${t('status.' + o.status)}`); prev.set(o.id, o.status); }
     first = false;
     render(list, orders.length ? html`${orders.map((o) => waybill(o))}` : html`<div class="empty"><p>${t('customer.empty')}</p><a class="btn primary" href="#/customer/new">${t('welcome.cta')}</a></div>`);

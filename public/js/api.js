@@ -1,3 +1,4 @@
+import { etagFetch } from './etag.js';
 import { auth } from './firebase.js';
 
 /** جلسة التحقق بخطوتين (TOTP) للأدمن — بتتخزن للتاب الحالي بس */
@@ -29,3 +30,5 @@ export async function api(route, body = {}) {
 }
 
 export { poll } from './poll.js';
+/** نسخة من api() لقوايم الطلبات بتبعت etag وتوفّر قراءات Firestore لما مفيش تغيير (شوف etag.js). بترجّع دالة من غير معاملات للـpoll. */
+export const etagApi = (route, body) => etagFetch(api, route, body);
