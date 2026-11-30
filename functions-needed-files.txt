@@ -1,5 +1,6 @@
 functions/.well-known/ai-catalog.json.js
 functions/.well-known/ard.json.js
+functions/__/auth/[[path]].js
 functions/_lib/blog.js
 functions/_lib/core.js
 functions/_lib/db.js

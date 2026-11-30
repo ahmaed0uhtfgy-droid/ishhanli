@@ -3,7 +3,7 @@ import { api, poll } from '../api.js';
 import { gpoll } from '../sync.js';
 import { state } from '../state.js';
 import { t } from '../i18n.js';
-import { $, html, render, toast, errMsg, busy, spinner, skeleton, waybill, stamp, orderNo, fmtMoney, fmtNum, fmtDate, ratingText, label, openModal, trustBadge, printNode, confirmDialog } from '../ui.js';
+import { $, html, render, toast, errMsg, busy, spinner, skeleton, waybill, stamp, orderNo, fmtMoney, fmtNum, fmtDate, ratingText, label, openModal, trustBadge, printNode, confirmDialog, loadFail, loadedOk } from '../ui.js';
 import { uploadImage } from '../storage.js';
 import { attachDocCheck } from '../docCheck.js';
 import { getPos, cachedPos } from '../geo.js';
@@ -156,8 +156,9 @@ function fleet(body) {
   const load = async () => {
     try {
       const { drivers } = await api('fleet/list');
+      loadedOk($('#flist', body));
       render($('#flist', body), drivers.length ? html`<div class="stack">${drivers.map((d) => html`<div class="card"><div class="row"><div class="grow"><b>${d.name}</b><div class="muted small" dir="ltr">${d.phone} · ${d.plate}</div><div class="muted small">${t('vehicle.' + d.vehicleType)}</div></div><button class="btn ghost sm" data-rm="${d.id}">${t('fleet.remove')}</button></div></div>`)}</div>` : html`<div class="empty">${t('fleet.empty')}</div>`);
-    } catch (e) { render($('#flist', body), html`<div class="empty">${errMsg(e)}</div>`); }
+    } catch (e) { loadFail($('#flist', body), e, (m) => html`<div class="empty">${m}</div>`); }
   };
   const f = $('#ff', body), err = $('#ferr', body);
   attachDocCheck(f, { idFile: 'id', licenseFile: 'license' });

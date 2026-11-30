@@ -1,6 +1,6 @@
 // صفحة متابعة المستلم (عامة، من غير تسجيل دخول): الرمز في الرابط، والسيرفر بيرجّع أقل قدر ممكن من البيانات.
 import { t } from '../i18n.js';
-import { html, render, spinner } from '../ui.js';
+import { html, render, spinner, toast } from '../ui.js';
 import { createMap, pinIcon } from '../map.js';
 
 const STEPS = ['open', 'accepted', 'picked_up', 'delivering', 'completed']; // نفس المراحل الخمس في كل مكان
@@ -12,11 +12,14 @@ export function renderTrack(view, token) {
   const box = view.querySelector('#trk'); let map = null, truck = null, dst = null, timer = null, dead = false;
   async function load() {
     let r, st;
-    try { const res = await fetch('/api/track', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: token }) }); st = res.status; r = await res.json(); } catch { st = 0; }
+    try { const res = await fetch('/api/track', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: token }) }); st = res.status; r = await res.json().catch(() => ({})); } catch { st = 0; } // st=0 = الشبكة فعلاً وقعت؛ ردّ غير JSON (صفحة خطأ 5xx) مش «مفيش اتصال»
     if (dead) return;
+    // فشل تحديث: لو فيه تتبّع معروض بنسيبه ونبلّغ بتنبيه بس (مرة لكل نوع خطأ)، ومن غير محتوى بنعرض الرسالة
+    const soft = (msg) => { if (box.dataset.loaded === '1') { if (box.dataset.err !== msg) toast(msg, true); box.dataset.err = msg; } else render(box, html`<div class="card"><p>${msg}</p></div>`); };
     if (st === 404) { render(box, html`<div class="card"><p>${t('track.notFound')}</p></div>`); return stop(); }
-    if (st === 429) { render(box, html`<div class="card"><p>${t('err.too_many_requests')}</p></div>`); return; }
-    if (st !== 200) { render(box, html`<div class="card"><p>${t('err.network')}</p></div>`); return; }
+    if (st === 429) { soft(t('err.too_many_requests')); return; }
+    if (st !== 200) { soft(st === 0 ? t('err.network') : st >= 500 ? t('err.server_error') : t('err.generic')); return; }
+    box.dataset.loaded = '1'; delete box.dataset.err;
     if (r.final) { render(box, html`<div class="card"><h3>${t('track.final.' + (r.status === 'completed' || r.status === 'resolved' ? 'done' : 'ended'))}</h3></div>`); return stop(); }
     const i = stepIdx(r.status);
     render(box, html`<div class="card stack"><div class="row"><b class="grow">${t('status.' + r.status)}</b>${r.driver ? html`<span class="muted">${r.driver}${r.vehicleType ? ' · ' + (t('vehicle.' + r.vehicleType) === 'vehicle.' + r.vehicleType ? r.vehicleType : t('vehicle.' + r.vehicleType)) : ''}</span>` : ''}</div>

@@ -1,13 +1,13 @@
 // تبويب «المواقع المربوطة» للأدمن: مواقع شريكة (متاجر) بتكلّم اشحنلي من السيرفر بمفتاح خاص. إنشاء/تعديل/تدوير مفتاح، وإيقاف/تفعيل روابط المتاجر مع الشركات، وآخر الطلبات.
 import { api } from '../api.js';
 import { t } from '../i18n.js';
-import { html, render, toast, errMsg, fmtMoney, fmtDate, confirmDialog, promptDialog } from '../ui.js';
+import { html, render, toast, errMsg, fmtMoney, fmtDate, confirmDialog, promptDialog, loadFail, loadedOk } from '../ui.js';
 
 export function renderAdminPartners(body) {
   let dead = false, shownKey = null;
   async function load() {
-    let d; try { d = await api('admin/partner/list', {}); } catch (e) { if (!dead) render(body, html`<div class="card"><p>${errMsg(e)}</p></div>`); return; }
-    if (dead) return;
+    let d; try { d = await api('admin/partner/list', {}); } catch (e) { if (!dead) loadFail(body, e); return; }
+    if (dead) return; loadedOk(body);
     render(body, html`${shownKey ? html`<div class="card stack"><div class="action info"><b>${t('admin.pt.keyOnce')}</b><p dir="ltr" style="word-break:break-all;user-select:all"><code>${shownKey}</code></p></div></div>` : ''}
       <div class="card stack"><h3>${t('admin.pt.title')}</h3><p class="muted small">${t('admin.pt.hint')}</p>
       ${d.sites.length ? d.sites.map((x) => html`<div class="row" style="padding:.4rem 0;border-bottom:1px solid var(--rule)"><b class="grow">${x.name}${x.enabled ? '' : html` <span class="no-t"><b>${t('admin.pt.off')}</b></span>`}<br><span class="muted small" dir="ltr">${x.url}</span><br><span class="muted small">${x.countFees ? t('admin.pt.counts') : t('admin.pt.noCount')} · ID: <bdi>${x.id}</bdi></span></b>

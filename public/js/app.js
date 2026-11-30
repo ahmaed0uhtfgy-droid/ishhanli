@@ -20,6 +20,8 @@ const isInstalledApp = () => window.matchMedia?.('(display-mode: standalone)').m
 // تثبيت كتطبيق: لازم نلقط beforeinstallprompt بدري (بيجي مرة واحدة)، والواجهة نفسها في install.js بتتحمّل وقت الخمول
 window.__bip = null;
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.__bip = e; });
+// الـservice worker بيتسجّل من أول فتحة (مش بس لما السواق يفعّل الإشعارات): عشان التطبيق المثبّت والموقع يتصرّفوا زي بعض (شاشة «مفيش اتصال» + التثبيت على كل المتصفحات). نفس /sw.js اللي push.js بيسجّله (تسجيل مكرر آمن).
+if ('serviceWorker' in navigator) window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); }, { once: true });
 (window.requestIdleCallback || ((f) => setTimeout(f, 3000)))(() => import('./install.js').then((m) => m.initInstall()).catch(() => {}));
 // app.css بيتحمّل غير حاجب على الصفحة الرئيسية (الـHTML فيه CSS الحرج)؛ نفعّله أول ما التطبيق يشتغل.
 { const ac = document.getElementById('appcss'); if (ac) ac.media = 'all'; }

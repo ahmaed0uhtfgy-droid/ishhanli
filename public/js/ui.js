@@ -137,3 +137,12 @@ export function printNode(title, node) {
   setTimeout(() => { try { w.print(); } catch { /* المستخدم يقدر يطبع يدوي */ } }, 350);
   return true;
 }
+
+// فشل تحميل/تحديث صفحة بتتحدّث لوحدها أو بعد إجراء: لو فيه محتوى سليم معروض بنسيبه ونبلّغ بتنبيه بس (مرة لكل نوع خطأ)؛ ومن غير محتوى بنعرض رسالة الخطأ بدله.
+// loadedOk(box) بتتنادى بعد أول تحميل ناجح. msg ممكن يبقى خطأ (e) أو نص جاهز.
+export function loadFail(box, e, wrap) {
+  const msg = typeof e === 'string' ? e : errMsg(e), key = typeof e === 'string' ? e : String(e?.code || e?.message || 'error');
+  if (box.dataset.loaded === '1') { if (box.dataset.err !== key) toast(msg, true); box.dataset.err = key; return; }
+  render(box, wrap ? wrap(msg) : html`<div class="card"><p>${msg}</p></div>`);
+}
+export const loadedOk = (box) => { box.dataset.loaded = '1'; delete box.dataset.err; };

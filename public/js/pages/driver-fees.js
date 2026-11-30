@@ -1,7 +1,7 @@
 // صفحة «رسوم المنصة» للسواق: كام كسبت، فاضل قد إيه للحد، ولو اتوقف: حوّل على الرقم اللي حدده الأدمن وابعت صورة التحويل (الإدارة بتراجع وتفعّل الحساب)
 import { api } from '../api.js';
 import { t } from '../i18n.js';
-import { html, render, skeleton, errMsg, fmtMoney, fmtNum, fmtDate, orderNo, toast, busy } from '../ui.js';
+import { html, render, skeleton, errMsg, fmtMoney, fmtNum, fmtDate, orderNo, toast, busy, loadFail, loadedOk } from '../ui.js';
 import { uploadImage } from '../storage.js';
 import { state } from '../state.js';
 
@@ -57,8 +57,8 @@ export function renderDriverFees(view) {
   const box = view.querySelector('#fees'); let dead = false, timer = null;
   async function load() {
     const isCo = state.profile?.accountType === 'company';
-    let d, cf = null, pl = null; try { [d, cf, pl] = await Promise.all([api('dc/summary', {}), isCo ? api('cf/summary', {}).catch(() => null) : null, isCo ? api('partner/links', {}).catch(() => null) : null]); } catch (e) { if (!dead) render(box, html`<div class="action bad"><p>${errMsg(e)}</p></div>`); return; }
-    if (dead) return;
+    let d, cf = null, pl = null; try { [d, cf, pl] = await Promise.all([api('dc/summary', {}), isCo ? api('cf/summary', {}).catch(() => null) : null, isCo ? api('partner/links', {}).catch(() => null) : null]); } catch (e) { if (!dead) loadFail(box, e, (m) => html`<div class="action bad"><p>${m}</p></div>`); return; } // فشل تحديث: المحتوى السليم يفضل وبس تنبيه
+    if (dead) return; loadedOk(box);
     if (!d.enabled && !cf?.enabled && !pl?.links?.length) { render(box, html`<p class="muted">${t('fees.off')}</p>`); return; }
     const methods = [...(d.pay.wallet?.wallet ? ['wallet'] : []), ...(d.pay.instapay?.handle ? ['instapay'] : [])];
     render(box, html`

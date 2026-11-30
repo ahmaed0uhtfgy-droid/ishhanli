@@ -1,7 +1,7 @@
 // لوحة بيانات السواق: كل حاجة تخصه في صفحة واحدة (قراءة فقط) — البيانات كلها من driver/dashboard
 import { api } from '../api.js';
 import { t } from '../i18n.js';
-import { html, render, skeleton, errMsg, fmtMoney, fmtNum, fmtDate, fmtDay, stamp, orderNo, trustBadge, promptDialog, confirmDialog, toast, busy } from '../ui.js';
+import { html, render, skeleton, errMsg, fmtMoney, fmtNum, fmtDate, fmtDay, stamp, orderNo, trustBadge, promptDialog, confirmDialog, toast, busy, loadFail, loadedOk } from '../ui.js';
 import { uploadImage } from '../storage.js';
 import { state } from '../state.js';
 
@@ -40,8 +40,8 @@ export function renderDriverDash(view) {
   render(view, html`<div class="page-head"><h1>${t('dash.title')}</h1></div><div id="dash">${skeleton(3)}</div>`);
   const box = view.querySelector('#dash'); let dead = false, timer = null;
   async function load() {
-    let d, lt, cs, dc, fn; try { [d, lt, cs, dc, fn] = await Promise.all([api('driver/dashboard', {}), api('late/list', {}).catch(() => null), api('cod/summary', {}).catch(() => null), api('dc/summary', {}).catch(() => null), api('fines/mine', {}).catch(() => null)]); } catch (e) { if (!dead) render(box, html`<div class="card"><p>${errMsg(e)}</p></div>`); return; }
-    if (dead) return;
+    let d, lt, cs, dc, fn; try { [d, lt, cs, dc, fn] = await Promise.all([api('driver/dashboard', {}), api('late/list', {}).catch(() => null), api('cod/summary', {}).catch(() => null), api('dc/summary', {}).catch(() => null), api('fines/mine', {}).catch(() => null)]); } catch (e) { if (!dead) loadFail(box, e); return; }
+    if (dead) return; loadedOk(box);
     const p = d.profile, w = d.wallet, e = d.earnings, o = d.orders, r = d.ratings, tr = d.trust, pr = d.protection, S = tr.stats, n = tr.next;
     const lateTxt = o.sample ? Math.round((o.lateCount / o.sample) * 100) + '%' : '—';
     render(box, html`

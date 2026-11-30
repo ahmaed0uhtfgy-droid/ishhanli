@@ -1,7 +1,7 @@
 // تبويب «رسوم الشركات» للأدمن: عدّادين لكل شركة (إجمالي + دورة)، مراجعة إثباتات السداد (تأكيد/رفض)، وتعديل العدّادات يدوي. الإعدادات نفسها في تبويب الإعدادات.
 import { api } from '../api.js';
 import { t } from '../i18n.js';
-import { html, render, toast, errMsg, fmtMoney, fmtNum, fmtDate, confirmDialog, promptDialog } from '../ui.js';
+import { html, render, toast, errMsg, fmtMoney, fmtNum, fmtDate, confirmDialog, promptDialog, loadFail, loadedOk } from '../ui.js';
 import { hydrate, imgTag } from '../storage.js';
 import { raw } from '../ui.js';
 
@@ -10,8 +10,8 @@ const rateText = (d) => (d.type === 'percent' ? t('admin.cf.ratePct', { v: fmtNu
 export function renderAdminCf(body) {
   let dead = false;
   async function load() {
-    let d; try { d = await api('admin/cf/list', {}); } catch (e) { if (!dead) render(body, html`<div class="card"><p>${errMsg(e)}</p></div>`); return; }
-    if (dead) return;
+    let d; try { d = await api('admin/cf/list', {}); } catch (e) { if (!dead) loadFail(body, e); return; }
+    if (dead) return; loadedOk(body);
     render(body, html`<div class="card stack"><h3>${t('admin.cf.title')}</h3>
       ${d.enabled ? html`<p class="muted small">${rateText(d)}</p>` : html`<div class="action info">${t('admin.cf.off')}</div>`}</div>
       <div class="card stack"><h3>${t('admin.cf.pending')}</h3>

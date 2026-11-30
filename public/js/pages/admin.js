@@ -4,7 +4,7 @@ import { state } from '../state.js';
 import { t, getLang } from '../i18n.js';
 import '../i18n-admin.js'; // نصوص الأدمن بتتحمّل مع صفحة الأدمن بس
 import { cleanSite, lpFacts, lpSlots, lpText, LP_FIELDS, LP_GROUPS, LP_SECTIONS } from '../landing-content.js';
-import { $, $$, html, raw, render, toast, errMsg, busy, spinner, stamp, orderNo, fmtMoney, fmtNum, fmtDate, fmtDay, ratingText, trustBadge, confirmDialog, promptDialog, openModal, label } from '../ui.js';
+import { $, $$, html, raw, render, toast, errMsg, busy, spinner, stamp, orderNo, fmtMoney, fmtNum, fmtDate, fmtDay, ratingText, trustBadge, confirmDialog, promptDialog, openModal, label, loadFail, loadedOk } from '../ui.js';
 import { hydrate, imgTag } from '../storage.js';
 import { toCsv, downloadCsv, downloadJson } from '../csv.js';
 
@@ -219,8 +219,8 @@ function people(kind) {
         : html`<div class="empty">${all.length && (status || type || $('#fq', body).value) ? t('admin.noneUsers') : t('admin.p.empty.' + (kind || 'all'))}</div>`);
     };
     async function load() {
-      try { all = (await api('admin/users', { kind: kind || '', status: '', q: $('#fq', body).value })).users; paint(); }
-      catch (e) { render($('#list', body), html`<div class="empty">${errMsg(e)}</div>`); }
+      try { all = (await api('admin/users', { kind: kind || '', status: '', q: $('#fq', body).value })).users; loadedOk($('#list', body)); paint(); }
+      catch (e) { loadFail($('#list', body), e, (m) => html`<div class="empty">${m}</div>`); }
     }
     $('#fq', body).addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(load, 350); });
     ['#fd', '#fto'].forEach((sel) => $(sel, body).addEventListener('change', paint)); // فلتر التاريخ في الذاكرة (من غير فهارس مركّبة)
@@ -494,8 +494,8 @@ function fines(body) {
     ${actions ? html`<div class="row">${actions}</div>` : ''}</div>`;
   const btns = (x) => html`${x.status === 'applied' ? html`<button class="btn ok sm" data-fn="waive" data-id="${x.id}">${t('admin.fines.waive')}</button><button class="btn ghost sm" data-fn="settle" data-id="${x.id}">${t('admin.fines.settle')}</button>` : ''}${['open', 'customer_paid', 'applied'].includes(x.status) ? html`<button class="btn danger sm" data-fn="reject" data-id="${x.id}">${t('admin.fines.reject')}</button>` : ''}`;
   async function load() {
-    let d; try { d = await api('admin/fines/list', {}); } catch (e) { if (!dead) render(body, html`<div class="card"><p>${errMsg(e)}</p></div>`); return; }
-    if (dead) return;
+    let d; try { d = await api('admin/fines/list', {}); } catch (e) { if (!dead) loadFail(body, e); return; }
+    if (dead) return; loadedOk(body);
     render(body, html`<div class="card stack"><h3>${t('admin.fines.title')}</h3><p class="hint">${t('admin.fines.hint')}</p></div>
       <div class="card stack"><h3>${t('admin.fines.objected')}</h3>${d.objected.length ? d.objected.map((x) => claimRow(x, btns(x))) : html`<div class="empty">${t('admin.fines.noObjected')}</div>`}</div>
       <div class="card stack"><h3>${t('admin.fines.customers')}</h3>${d.customers.length ? d.customers.map((u) => html`<div class="row" style="padding:.4rem 0;border-bottom:1px solid var(--rule)"><b class="grow">${u.name || u.id}<br><span class="muted small" dir="ltr">${u.phone || ''}</span></b><b>${fmtMoney(u.due)}</b><button class="btn sm ghost" data-fn="adjust" data-uid="${u.id}" data-due="${u.due}">${t('admin.fines.adjust')}</button></div>`) : html`<div class="empty">${t('admin.fines.noCustomers')}</div>`}</div>
@@ -525,8 +525,8 @@ function fines(body) {
 function dc(body) {
   let dead = false;
   async function load() {
-    let d; try { d = await api('admin/dc/list', {}); } catch (e) { if (!dead) render(body, html`<div class="card"><p>${errMsg(e)}</p></div>`); return; }
-    if (dead) return;
+    let d; try { d = await api('admin/dc/list', {}); } catch (e) { if (!dead) loadFail(body, e); return; }
+    if (dead) return; loadedOk(body);
     render(body, html`<div class="card stack"><h3>${t('admin.dc.title')}</h3>
       ${d.enabled ? '' : html`<div class="action info">${t('admin.dc.off')}</div>`}
       <p class="muted small">${t('admin.dc.rate', { pct: d.pct, limit: fmtNum(d.limit, 0) })}</p></div>
@@ -568,8 +568,8 @@ function cod(body) {
   let dead = false;
   const stCls = (x) => (x === 'overdue' ? 'no-t' : x === 'paid' ? 'ok-t' : 'muted');
   async function load() {
-    let d; try { d = await api('admin/cod/list', {}); } catch (e) { if (!dead) render(body, html`<div class="card"><p>${errMsg(e)}</p></div>`); return; }
-    if (dead) return;
+    let d; try { d = await api('admin/cod/list', {}); } catch (e) { if (!dead) loadFail(body, e); return; }
+    if (dead) return; loadedOk(body);
     render(body, html`<div class="card stack"><h3>${t('admin.cod.title')}</h3>
       ${d.enabled ? '' : html`<div class="action info">${t('admin.cod.off')}</div>`}
       <p class="muted small">${t('cod.driverHint', { days: d.periodDays, grace: d.graceDays })} · ${t('cod.commission')}: <bdi>${d.pct}%</bdi></p>

@@ -6,9 +6,8 @@
   "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",
-  "orientation": "portrait",
   "background_color": "#F7F4EC",
-  "theme_color": "#173B48",
+  "theme_color": "#0F2E3A",
   "lang": "ar",
   "dir": "rtl",
   "categories": [
