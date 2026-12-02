@@ -61,7 +61,7 @@ export const userOut = (r) => r && ({
   nationalId: r.national_id, area: r.area, lang: r.lang, idRef: r.id_ref, licenseRef: r.license_ref, vehicleRegRef: r.vehicle_reg_ref,
   vehiclePhotoRef: r.vehicle_photo_ref, vehicleType: r.vehicle_type, phoneVerified: !!r.phone_verified, ratingSum: r.rating_sum,
   ratingCount: r.rating_count, completedOrders: r.completed_orders, cancelCount: r.cancel_count, latePoints: r.late_points || 0, addresses: parseArr(r.addresses),
-  profileEditedAt: r.profile_edited_at || 0, profileEditDays: r.profile_edit_days ?? null, createdAt: r.created_at,
+  pwaSeenAt: r.pwa_seen_at || 0, profileEditedAt: r.profile_edited_at || 0, profileEditDays: r.profile_edit_days ?? null, createdAt: r.created_at,
   fineDue: r.fine_due || 0, referralCode: r.referral_code || null, referredBy: r.referred_by || null, totpEnabled: !!r.totp_enabled,
   accountType: r.account_type || 'individual', companyName: r.company_name || null, commercialRegRef: r.commercial_reg_ref || null, taxCardRef: r.tax_card_ref || null, selfieRef: r.selfie_ref || null, fleetSize: r.fleet_size || null,
 });
@@ -129,7 +129,7 @@ export function orderOut(o, viewer, { brief = false } = {}) {
   if (viewer.role !== 'admin') delete x.handlerHistory;
   if (viewer.role === 'driver') {
     delete x.paymentProof; delete x.paymentRef; delete x.paymentRejectReason;
-    if (o.driverId !== viewer.uid) { delete x.customerName; delete x.customerPhone; }
+    if (o.driverId !== viewer.uid) { delete x.customerName; delete x.customerPhone; delete x.landmark; delete x.waitingAt; } // العلامة المميزة للسواق بتاع الطلب بس
     else if (!AFTER_PAYMENT.includes(o.status)) delete x.customerPhone; // رقم العميل بعد الدفع بس
   }
   if (brief) delete x.log;

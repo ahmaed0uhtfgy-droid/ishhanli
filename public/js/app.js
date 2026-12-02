@@ -3,6 +3,7 @@ import { api, twofa } from './api.js';
 import { clearImgCache } from './storage.js';
 import { firebaseConfig } from './config.js';
 import { pushSupport, enablePush, unregisterPush } from './push.js';
+import { shouldShowPushBar } from './push-prompt.js';
 import { state } from './state.js';
 import { t, applyI18n, setLang, getLang, initLang } from './i18n.js';
 import { $, html, raw, render, toast, errMsg, spinner, enableZoom, busy, openModal } from './ui.js';
@@ -231,15 +232,33 @@ async function fillCompany() {
     ${social.length ? html`<dt>${t('landing.cFollow')}</dt><dd class="row wrap" style="gap:.75rem">${social.map(([n, u]) => html`<a href="${https(u)}" target="_blank" rel="noopener">${n}</a>`)}</dd>` : ''}</dl>` : html`<p class="hint">${t('landing.contactSoon')}</p>`);
 }
 
+// التطبيق المثبّت اتفتح: نبلّغ السيرفر (مرة كل 12 ساعة على الأكثر) عشان شريط التثبيت مايظهرش للمستخدم ده في المتصفح
+function pingInstalled() {
+  try { const at = Number(localStorage.getItem('pwaPingAt') || 0); if (Date.now() - at < 12 * 36e5) return; localStorage.setItem('pwaPingAt', String(Date.now())); window.__pwaSeenAt = Date.now(); api('me/pwa', {}).catch(() => {}); } catch { /* ignore */ }
+}
+// بانر «فعّل الإشعارات»: لأي مستخدم دخل ولسه ما فعّلش إشعارات الجهاز. بيختفي لما يفعّل أو يرفض، وبيتأجّل 3 أيام لو قفله.
+function showPushBar() {
+  const p = state.profile, DK = 'pushDismissedAt', rm = () => document.querySelector('.push-bar')?.remove();
+  let at = 0; try { at = Number(localStorage.getItem(DK) || 0); } catch { /* ignore */ }
+  if (document.querySelector('.push-bar') || !p || !shouldShowPushBar({ support: pushSupport(), status: p.status, role: p.role, dismissedAt: at })) return;
+  const bar = document.createElement('div'); bar.className = 'install-bar push-bar'; bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', t('pushbar.text'));
+  const txt = document.createElement('span'); txt.className = 'grow'; txt.textContent = t('pushbar.text');
+  const go = document.createElement('button'); go.type = 'button'; go.className = 'btn primary sm'; go.textContent = t('pushbar.btn');
+  go.addEventListener('click', async () => { rm(); const r = await enablePush({ ask: true }).catch(() => 'error'); toast(t({ granted: 'push.enabled', denied: 'push.denied', unsupported: 'push.unsupported', not_configured: 'push.notConfigured' }[r] || 'push.error'), r !== 'granted'); renderTopbar(); });
+  const x = document.createElement('button'); x.type = 'button'; x.className = 'install-x'; x.setAttribute('aria-label', t('install.later')); x.textContent = '×'; x.addEventListener('click', () => { try { localStorage.setItem(DK, String(Date.now())); } catch { /* ignore */ } rm(); });
+  bar.append(txt, go, x); document.body.append(bar);
+}
 // الملف الشخصي من السيرفر (Polling). بيتحدّث عند الدخول وبعد التسجيل وعند تغيّر حالة الحساب.
 async function loadProfile() {
   try {
     // أداء: me والإعدادات بالتوازي (كانوا ورا بعض: me ← route ← settings ← تحميل الصفحة). فشل الإعدادات هنا بيتجاهل؛ route() بيحمّلها بالمسار القديم ويعرض الخطأ.
     const [me, st] = await Promise.all([api('me'), state.settings ? null : api('settings').catch(() => null)]);
     state.profile = me.profile; state.profileError = false; if (st?.settings && !state.settings) state.settings = st.settings;
+    window.__pwaSeenAt = me.profile?.pwaSeenAt || 0; window.dispatchEvent(new Event('pwa:seen')); if (me.profile && isInstalledApp()) pingInstalled();
   }
   catch (e) { console.error(e); state.profile = null; state.profileError = e || true; }
   state.ready = true; route(); startInbox(); prefetchPages();
+  setTimeout(showPushBar, 5000);
 }
 // أداء: بعد ما الصفحة الأولى تترسم، نحمّل في وقت الفراغ وحدات الصفحات التانية بتاعة الدور ده (وLeaflet للعميل والسواق) عشان أول ضغطة تفتح بسرعة.
 function prefetchPages() {

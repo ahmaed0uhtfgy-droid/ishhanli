@@ -6,7 +6,7 @@ import { randomBase32, totpMatch, otpauthURL } from '../_lib/totp.js';
 import { loadSettings, clearSettingsCache, sanitizeSettings, distanceKm, calcPrice, calcPassengerPrice, effectiveCommissionPct, canServe, cancelSplit, couponDiscount, haversineM, split, dueOf, lateKinds, guardOf, codPeriodOf, codPeriodBounds, codSplit, codStatements, codBlocked } from '../_lib/logic.js';
 import { cfOn, cfBlocked, cfDue, dcDue, dcBlocked, dcPayable, dcFeesOn, kmFeeOf, vehicleOfSize, fineCredit } from '../_lib/logic.js';
 import { saveFile, ownFiles, readFile } from '../_lib/files.js';
-import { notify, dispatchNewOrder, adminIds, orderNo, pushEnabled, renderMsg } from '../_lib/push.js';
+import { notify, dispatchNewOrder, notifyOpenNearby, adminIds, orderNo, pushEnabled, renderMsg } from '../_lib/push.js';
 import { trustOf } from '../_lib/trust.js';
 import * as Blog from '../_lib/blog.js';
 import { flushMetrics, recordError, sentryCapture } from '../_lib/metrics.js';
@@ -800,7 +800,7 @@ const ROUTES = {
     const prepay = !direct && (trip || b.prepay === true), first = prepay ? 'awaiting_payment' : 'open'; // الركاب دايماً دفع مقدم؛ البضاعة باختيار العميل (إلا في الدفع المباشر)
     const data = {
       customerName: u.name, customerPhone: u.phone, ...spec,
-      description: trip ? str(b.description ?? '', 0, 500) : str(b.description ?? '', 10, 1000), photos, pickup, dropoff, distanceKm: d.km, distanceSource: d.source,
+      description: trip ? str(b.description ?? '', 0, 500) : str(b.description ?? '', 10, 1000), landmark: str(String(b.landmark ?? '').slice(0, 120), 0, 120), photos, pickup, dropoff, distanceKm: d.km, distanceSource: d.source,
       graceMin, deliveryAt, guard, priceOriginal: price, couponCode: code || null, discount, amountDue, instant: prepay ? true : b.instant !== false, payMode: direct ? 'direct' : prepay ? 'before' : 'after', direct, ...(direct && fineDue > 0 ? { fineDue } : {}), commissionPct: s.commissionPct, log: [{ ...L(first, c.uid), at: t }],
     };
     try { await F.run(c.env, [
@@ -879,6 +879,7 @@ const ROUTES = {
     const f = await F.get(c.env, `offers/${offerKey(docId(c.body.orderId), c.uid)}`);
     if (!f || f.status !== 'pending') throw new HttpError(409, 'bad_state');
     await F.run(c.env, [F.patch(`offers/${f._id}`, { status: 'withdrawn', updated_at: now() }, f._ut)]);
+    try { const o = await loadOrder(c.env, docId(c.body.orderId)); if (o.status === 'open') bg(c, notify(c.env, [o.customerId], 'offer_withdrawn', { no: orderNo(o.id) }, { url: `/#/order/${o.id}` })); } catch { /* الطلب مش موجود */ }
     return { ok: true };
   },
   async 'offers/accept'(c) {
@@ -930,10 +931,16 @@ const ROUTES = {
     }
     const online = c.body.online === true;
     const ts = Number.isFinite(+c.body.ts) && +c.body.ts > 0 ? Math.floor(+c.body.ts) : null; // توقيت الجهاز: رسالة أقدم من اللي اتسجّل ما تمسحش الأحدث
-    if (ts) { const prev = await F.get(c.env, `driver_presence/${c.uid}`); if (prev?.client_ts > ts) return { online: !!prev.online, stale: true }; }
+    let prev = null;
+    if (ts) { prev = await F.get(c.env, `driver_presence/${c.uid}`); if (prev?.client_ts > ts) return { online: !!prev.online, stale: true }; }
     const data = { uid: c.uid, online, seen_at: now(), ...(ts ? { client_ts: ts } : {}) };
     if (c.body.lat != null) { const p = point(c.body, false); data.lat = p.lat; data.lng = p.lng; } // من غير إحداثيات: بنحتفظ بآخر موقع معروف
     await F.run(c.env, [F.patch(`driver_presence/${c.uid}`, data)]);
+    // لسه بقى «متاح» (كان مش متاح أو النبض واقف من +10 دقايق) ومعاه موقع: نبلّغه بالطلبات المفتوحة القريبة اللي تناسبه. من غير قراءات زيادة (prev متقري أصلاً)
+    if (online && ts && data.lat != null && !(prev?.online && prev.seen_at > now() - 600000)) {
+      const [u, s] = await Promise.all([F.get(c.env, `users/${c.uid}`), loadSettings(c.env)]);
+      if (u?.status === 'active') bg(c, notifyOpenNearby(c.env, c.uid, { lat: data.lat, lng: data.lng }, u.vehicle_type, s));
+    }
     return { online };
   },
 
@@ -958,6 +965,12 @@ const ROUTES = {
   },
 
   // ---------- أجهزة الإشعارات (معرّف المستند = SHA-256 للتوكن عشان طوله وحروفه) ----------
+  // التطبيق المثبّت اتفتح (standalone): نسجّل آخر مرة عشان شريط «ثبّت التطبيق» ما يظهرش للمستخدم ده في المتصفح (iOS: تخزين Safari منفصل عن التطبيق)
+  async 'me/pwa'(c) {
+    if (!(await F.get(c.env, `users/${c.uid}`))) throw new HttpError(403, 'no_profile');
+    await F.run(c.env, [F.patch(`users/${c.uid}`, { pwa_seen_at: now() })]);
+    return { ok: true };
+  },
   async 'push/register'(c) {
     if (!(await F.get(c.env, `users/${c.uid}`))) throw new HttpError(403, 'no_profile');
     const token = str(c.body.token, 20, 4096), ua = (c.request?.headers.get('user-agent') || '').slice(0, 120), h = await sha256hex(token), t = now();
@@ -1271,15 +1284,18 @@ const ROUTES = {
     } else throw new HttpError(409, 'cannot_cancel'); // بعد الاستلام: يتم فتح نزاع
     const stmts = orderUpdate(c.env, o, patch, L(status, c.uid, asDriver ? { note: 'driver_cancelled', reason } : { reason }));
     if (refund) stmts.push(refundInsert(c.env, o, 'cancelled'));
-    if (status === 'cancelled') for (const f of (await F.query(c.env, 'offers', { eq: { order_id: o.id }, limit: 100 })).filter((r) => r.status === 'pending')) stmts.push(F.patch(`offers/${f._id}`, { status: 'rejected', updated_at: now() }));
+    const pendingOffers = status === 'cancelled' ? (await F.query(c.env, 'offers', { eq: { order_id: o.id }, limit: 100 })).filter((r) => r.status === 'pending') : [];
+    for (const f of pendingOffers) stmts.push(F.patch(`offers/${f._id}`, { status: 'rejected', updated_at: now() }));
     if (counts) stmts.push(cancelCount());
     if (claim) stmts.push(claim);
     await F.run(c.env, stmts);
+    if (asCustomer && status === 'cancelled' && o.driverId) bg(c, notify(c.env, [o.driverId], 'customer_cancelled', { no: orderNo(o.id) }, { url: '/#/driver', tag: `cancel-${o.id}` })); // السواق متعيّن (قبول بدون دفع محجوز / دفع مباشر): لازم يعرف
+    if (pendingOffers.length) bg(c, notify(c.env, [...new Set(pendingOffers.map((f) => f.driver_id))], 'order_cancelled_offer', { no: orderNo(o.id) }, { url: '/#/driver' }));
     if (claimInfo) bg(c, notify(c.env, [o.customerId], 'cancel_claim', { no: orderNo(o.id), amount: claimInfo.amount, hours: s.fineClaimHours }, { url: '/#/customer' }));
     if (refund) afterRefundRequest(c, o);
-    if (asDriver && (held || o.direct === true)) { // الطلب (مدفوع/دفع مباشر) رجع مفتوح: نبلّغ العميل ونعيد توزيعه على سواقين تانيين
-      bg(c, notify(c.env, [o.customerId], o.direct === true ? 'driver_cancelled_direct' : 'driver_cancelled', { no: orderNo(o.id) }, { url: `/#/order/${o.id}` }));
-      bg(c, dispatchNewOrder(c.env, { id: o.id, service: o.service, size: o.size, vehicleClass: o.vehicleClass, passengers: o.passengers, pickup: o.pickup, dropoff: o.dropoff, price: o.price }, s));
+    if (asDriver) { // الطلب رجع مفتوح: نبلّغ العميل ونعيد توزيعه على السواقين القريبين (في كل الحالات، مش المدفوع/المباشر بس)
+      bg(c, notify(c.env, [o.customerId], o.direct === true ? 'driver_cancelled_direct' : held ? 'driver_cancelled' : 'driver_withdrew', { no: orderNo(o.id) }, { url: `/#/order/${o.id}` }));
+      bg(c, dispatchNewOrder(c.env, { id: o.id, service: o.service, size: o.size, vehicleClass: o.vehicleClass, passengers: o.passengers, pickup: o.pickup, dropoff: o.dropoff, price: o.price }, s, [c.uid]));
     }
     return { ok: true, refund, ...(claimInfo ? { fine: claimInfo.amount } : {}) };
   },
@@ -1305,6 +1321,7 @@ const ROUTES = {
       ...orderUpdate(c.env, o, { [field]: { stars, comment: str(c.body.comment ?? '', 0, 300), at: now(), ...(q || {}) } }),
       F.inc(`users/${asCustomer ? o.driverId : o.customerId}`, { rating_sum: stars, rating_count: 1, ...(q ? { q_n: 1, q_ontime: q.onTime ? 1 : 0, q_intact: q.intact ? 1 : 0, q_polite: q.polite ? 1 : 0 } : {}) }),
     ]);
+    bg(c, notify(c.env, [asCustomer ? o.driverId : o.customerId], 'rated', { no: orderNo(o.id), stars }, { url: `/#/order/${o.id}` }));
     return { ok: true };
   },
 
@@ -1751,6 +1768,7 @@ const ROUTES = {
     const amountDue = Math.max(0, price - (o.discount || 0)); // لو فيه كوبون، الخصم يفضل ثابت والمبلغ المطلوب يتحدّث
     await F.run(c.env, [...orderUpdate(c.env, o, { price, amountDue, priceOverridden: true, priceNote: str(c.body.note ?? '', 0, 200) }, L(o.status, admin.uid, { note: 'price_override', price })),
       auditLog(admin, 'order.price', { targetType: 'order', targetId: o.id, note: str(c.body.note ?? '', 0, 200), meta: { from: o.price, to: price, discount: o.discount || 0 } })]);
+    bg(c, notify(c.env, [o.customerId, o.driverId].filter(Boolean), 'price_changed', { no: orderNo(o.id), price }, { url: `/#/order/${o.id}` }));
     return { ok: true };
   },
 
@@ -1917,6 +1935,8 @@ const ROUTES = {
     if (d.reason === 'missing') writes.push(F.patch(`users/${d.driver_id}`, { wallet_frozen: false, wallet_frozen_order: null })); // فكّ التجميد بقرار الأدمن (الإيقاف الدائم للحساب بيتم من إدارة المستخدمين)
     writes.push(auditLog(admin, 'dispute.resolve', { targetType: 'order', targetId: o.id, note, meta: { decision: c.body.decision, customerRefund, driverNet: net } }));
     await F.run(c.env, writes);
+    bg(c, notify(c.env, [o.customerId], 'dispute_resolved_customer', { no: orderNo(o.id), amount: customerRefund }, { url: `/#/order/${o.id}` }));
+    if (o.driverId) bg(c, notify(c.env, [o.driverId], 'dispute_resolved_driver', { no: orderNo(o.id), amount: net }, { url: `/#/order/${o.id}` }));
     return { ok: true, customerRefund, driverNet: net };
   },
 
@@ -1944,6 +1964,7 @@ const ROUTES = {
     const d = await F.get(c.env, `disputes/${docId(c.body.id)}`);
     if (!d || d.status !== 'resolved') throw new HttpError(409, 'bad_state');
     await F.run(c.env, [F.patch(`disputes/${d.id}`, { refund_paid: true, refund_paid_at: now() }, d._ut), auditLog(admin, 'dispute.refund_paid', { targetType: 'dispute', targetId: d.id, meta: { orderId: d.order_id, amount: d.customer_refund } })]);
+    try { const o = await loadOrder(c.env, d.order_id); bg(c, notify(c.env, [o.customerId], 'dispute_refund_paid', { no: orderNo(o.id), amount: d.customer_refund }, { url: `/#/order/${o.id}` })); } catch { /* الطلب مش موجود: مفيش حد نبلّغه */ }
     return { ok: true };
   },
 
@@ -2359,6 +2380,36 @@ const ROUTES = {
     await F.run(c.env, orderUpdate(c.env, o, { arrivedAt: t, arrivedLoc: { lat: loc.lat, lng: loc.lng } }, L(o.status, c.uid, { note: 'arrived', lat: loc.lat, lng: loc.lng })));
     bg(c, notify(c.env, [o.customerId], 'driver_arrived', { no: orderNo(o.id) }, { url: `/#/order/${o.id}` }));
     return { ok: true, arrivedAt: t };
+  },
+  // علامة مميزة عند نقطة الاستلام (العميل بيكتبها/بيعدّلها قبل الاستلام) — السواق بتاع الطلب بس هو اللي بيشوفها
+  async 'orders/landmark'(c) {
+    await need(c, ['customer']);
+    const o = await loadOrder(c.env, docId(c.body.orderId));
+    if (o.customerId !== c.uid) throw new HttpError(403, 'forbidden');
+    if (!['open', 'accepted', 'awaiting_payment', 'payment_review', 'paid', 'heading_pickup'].includes(o.status)) throw new HttpError(409, 'bad_state');
+    const landmark = str(String(c.body.landmark ?? '').slice(0, 120), 0, 120);
+    const limit = await rateLimit(c.env, 'landmark', c.uid, 60000, 10, 'too_many_messages');
+    await F.run(c.env, [limit, ...orderUpdate(c.env, o, { landmark }, L(o.status, c.uid, { note: 'landmark' }))]);
+    if (o.driverId && landmark !== (o.landmark || '')) bg(c, notify(c.env, [o.driverId], 'landmark_updated', { no: orderNo(o.id), place: landmark || '—' }, { url: `/#/order/${o.id}`, tag: `lm-${o.id}` }));
+    return { ok: true, landmark };
+  },
+  // السواق واقف عند نقطة الاستلام: رسالة في شات الطلب + إشعار Push لموبايل العميل (مجاني). بتتحقق من الموقع (نفس نطاق «وصلت») وبينتظر دقيقتين بين كل رسالة والتانية
+  async 'orders/waiting'(c) {
+    await need(c, ['driver']);
+    const o = await loadOrder(c.env, docId(c.body.orderId));
+    if (o.driverId !== c.uid) throw new HttpError(403, 'forbidden');
+    if (!['paid', 'heading_pickup'].includes(o.status)) throw new HttpError(409, 'bad_state');
+    const s = await loadSettings(c.env), loc = point(c.body.loc, false);
+    if (s.geofenceMeters > 0 && haversineM(loc, o.pickup) > s.geofenceMeters) throw new HttpError(403, 'too_far');
+    if (o.waitingAt && now() - o.waitingAt < 120000) throw new HttpError(429, 'wait_a_bit');
+    const limit = await rateLimit(c.env, 'waiting', c.uid, 600000, 6, 'too_many_messages');
+    const id = newId(), t = now(), seq = t * 1000 + Math.floor(Math.random() * 1000), place = o.landmark || '';
+    const body = place ? `🚗 السواق واقف مستنيك عند العلامة: ${place}` : '🚗 السواق وصل ومستنيك عند نقطة الاستلام.';
+    await F.run(c.env, [limit, ...orderUpdate(c.env, o, { waitingAt: t }, L(o.status, c.uid, { note: 'waiting', lat: loc.lat, lng: loc.lng })),
+      F.create(`orders/${o.id}/messages/${id}`, { id, order_id: o.id, sender_id: c.uid, body, created_at: t, seq }),
+      F.inc(`chatmeta/${o.id}`, { n: 1 }, { order_id: o.id, at: t })]);
+    bg(c, notify(c.env, [o.customerId], 'driver_waiting', { no: orderNo(o.id), place: place || '—' }, { url: `/#/order/${o.id}`, tag: `wait-${o.id}` }));
+    return { ok: true, waitingAt: t };
   },
   // «العميل مش موجود»: بعد وصول مثبّت + مهلة انتظار (من الأدمن). الطلب بيتلغي بسبب العميل وبتتفتح مطالبة تعويض (تسوية مباشرة أو تعويض المنصة + غرامة)
   async 'orders/noshow'(c) {

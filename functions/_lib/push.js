@@ -1,7 +1,7 @@
 // إشعارات Push عبر Firebase Cloud Messaging (مجاني، بدون كارت). اختيارية: لو `FIREBASE_SERVICE_ACCOUNT` مش متحط،
 // كل الدوال هنا بتبقى no-op والمنصة بتشتغل عادي (بالتحديث الدوري).
 // كل الإرسال بيتم في الخلفية (waitUntil) وما بيوقفش الطلب، وأي فشل بيتسجّل بس ومش بيكسّر العملية الأساسية.
-import { F } from './db.js';
+import { F, hydrateOrder } from './db.js';
 import { googleToken, serviceAccount } from './gauth.js';
 import { haversineM, canServe } from './logic.js';
 import { trustOf } from './trust.js';
@@ -33,6 +33,18 @@ const MSG = {
   delivered_direct: { ar: ['تم تسليم طلبك', 'الطلب {no}: السواق أكّد التسليم وتم إكمال الطلب. تقدر تقيّمه من صفحة الطلب.'], en: ['Your order was delivered', 'Order {no}: the driver confirmed delivery and the order is complete. You can rate the driver on the order page.'] },
   direct_auto: { ar: ['اتكمّل الطلب تلقائياً', 'الطلب {no}: عدّت {hours} ساعة من الاستلام من غير تأكيد تسليم، فاتحسب مسلَّم واتكمّل.'], en: ['Order completed automatically', 'Order {no}: {hours} hours passed since pickup with no delivery confirmation, so it was marked delivered and completed.'] },
   direct_confirmed: { ar: ['العميل أكّد الاستلام', 'العميل أكّد استلام الطلب {no} واتكمّل.'], en: ['Customer confirmed receipt', 'The customer confirmed receiving order {no} and it is complete.'] },
+  dispute_resolved_customer: { ar: ['تم حل النزاع', 'تم حل النزاع على الطلب {no}. المبلغ المسترد ليك: {amount} ج'], en: ['Dispute resolved', 'The dispute on order {no} was resolved. Your refund: {amount} EGP'] },
+  dispute_resolved_driver: { ar: ['تم حل النزاع', 'تم حل النزاع على الطلب {no}. صافي مستحقاتك: {amount} ج'], en: ['Dispute resolved', 'The dispute on order {no} was resolved. Your net earnings: {amount} EGP'] },
+  dispute_refund_paid: { ar: ['تم رد المبلغ', 'تم تحويل {amount} ج ليك بخصوص الطلب {no}'], en: ['Refund sent', '{amount} EGP was sent to you for order {no}'] },
+  price_changed: { ar: ['السعر اتغيّر', 'الإدارة عدّلت سعر الطلب {no} ليبقى {price} ج'], en: ['Price changed', 'Support changed the price of order {no} to {price} EGP'] },
+  offer_withdrawn: { ar: ['سواق سحب عرضه', 'سواق سحب عرض السعر على طلبك {no}'], en: ['A driver withdrew an offer', 'A driver withdrew their price offer on order {no}'] },
+  rated: { ar: ['تقييم جديد', 'اتقيّمت {stars} نجوم على الطلب {no}'], en: ['New rating', 'You were rated {stars} stars on order {no}'] },
+  customer_cancelled: { ar: ['العميل لغى الطلب', 'العميل لغى الطلب {no}. الطلب خرج من قايمتك.'], en: ['The customer cancelled the order', 'The customer cancelled order {no}. It is no longer on your list.'] },
+  driver_withdrew: { ar: ['السواق اعتذر عن الطلب', 'الطلب {no} رجع ظاهر لسواقين تانيين. هنبلّغك أول ما سواق يقبله.'], en: ['The driver withdrew from the order', 'Order {no} is open to other drivers again. We will tell you as soon as one accepts it.'] },
+  landmark_updated: { ar: ['العميل غيّر العلامة المميزة', 'الطلب {no}: العلامة المميزة بقت: {place}'], en: ['The customer changed the landmark', 'Order {no}: the landmark is now: {place}'] },
+  order_cancelled_offer: { ar: ['الطلب اتلغى', 'العميل لغى الطلب {no} اللي بعتّله عرض سعر.'], en: ['The order was cancelled', 'The customer cancelled order {no}, which you sent a price offer for.'] },
+  open_orders_nearby: { ar: ['فيه طلبات مفتوحة قريبة منك', 'فيه {n} طلب مفتوح قريب منك ويناسب عربيتك. افتح التطبيق وشوفهم.'], en: ['Open orders near you', 'There are {n} open orders near you that match your vehicle. Open the app to see them.'] },
+  driver_waiting: { ar: ['السواق واقف مستنيك', 'السواق واقف مستنيك عند: {place} (الطلب {no}). اطلع له.'], en: ['Your driver is waiting', 'The driver is waiting for you at: {place} (order {no}). Please meet them.'] },
   driver_arrived: { ar: ['السواق وصل', 'السواق وصل نقطة الاستلام للطلب {no}. اطلع له.'], en: ['Your driver arrived', 'The driver reached the pickup point for order {no}. Please meet them.'] },
   noshow_claim: { ar: ['السواق بلّغ إنك مش موجود', 'الطلب {no} اتلغى: السواق وصل واستنى ومالقاش حد. لو عوّضته مباشرة سجّل ده من صفحة غراماتك، وإلا هتتفرض غرامة {amount} جنيه على حسابك بعد {hours} ساعة.'], en: ['The driver reports you were not there', 'Order {no} was cancelled: the driver arrived, waited and found no one. If you compensated them directly, record it on your fines page; otherwise a {amount} EGP fine is added to your account in {hours} hours.'] },
   cancel_claim: { ar: ['تعويض السواق على إلغاء الطلب', 'ألغيت الطلب {no} بعد ما السواق تحرّك. لو عوّضته مباشرة سجّل ده من صفحة غراماتك، وإلا هتتفرض غرامة {amount} جنيه على حسابك بعد {hours} ساعة.'], en: ['Driver compensation for cancelled order', 'You cancelled order {no} after the driver set off. If you compensated them directly, record it on your fines page; otherwise a {amount} EGP fine is added to your account in {hours} hours.'] },
@@ -149,12 +161,21 @@ const BONUS_KM = { new: 0, trusted: 2, pro: 4, elite: 6 }; // أولوية ال�
  * طلب جديد: بنبعت إشعار للسواقين "المتاحين" اللي عربيتهم تناسب الطلب وفي نطاق الخدمة (زي أوبر).
  * الترتيب بالأقرب، مع أفضلية للمستويات العليا (نخبة = كأنه أقرب بـ 6 كم). باقي السواقين بيشوفوا الطلب في قائمة المتاح.
  */
-export async function dispatchNewOrder(env, o, settings) {
+/** سواق بقى «متاح» دلوقتي: لو فيه طلبات مفتوحة (آخر 24 ساعة) جوه نطاق الإرسال وتناسب عربيته نبعتله إشعار واحد بالعدد (مش إشعار لكل طلب) */
+export async function notifyOpenNearby(env, uid, me, vehicleType, settings) {
+  try {
+    const since = Date.now() - 24 * 3600e3;
+    const rows = (await F.query(env, 'orders', { eq: { status: 'open' }, limit: 30 })).filter((r) => r.created_at >= since).map(hydrateOrder);
+    const n = rows.filter((o) => o.pickup && canServe(vehicleType, o) && haversineM(me, o.pickup) / 1000 <= settings.dispatchRadiusKm).length;
+    return n > 0 ? await notify(env, [uid], 'open_orders_nearby', { n }, { url: '/#/driver', tag: 'open-nearby' }) : 0;
+  } catch (e) { console.error('open_nearby_failed', e?.message || e); return 0; }
+}
+export async function dispatchNewOrder(env, o, settings, exclude = []) { // exclude: سواقين مايتبلّغوش (مثلاً اللي لسه معتذر عن الطلب)
   try {
     if (!pushEnabled(env)) return 0;
     const pres = (await F.query(env, 'driver_presence', { eq: { online: true }, limit: 300 })).filter((p) => p.seen_at > Date.now() - PRESENCE_TTL_MS); // "متاح" بيتنسي بعد 12 ساعة
     const us = await F.getMany(env, 'users', pres.map((p) => p.uid));
-    const rows = pres.map((p, i) => ({ ...us[i], uid: p.uid, lat: p.lat, lng: p.lng })).filter((r, i) => us[i] && r.status === 'active' && r.role === 'driver');
+    const rows = pres.map((p, i) => ({ ...us[i], uid: p.uid, lat: p.lat, lng: p.lng })).filter((r, i) => us[i] && r.status === 'active' && r.role === 'driver' && !exclude.includes(r.uid));
     const ranked = rows
       .filter((r) => canServe(r.vehicle_type, o))
       .map((r) => { const km = r.lat == null ? Infinity : haversineM({ lat: r.lat, lng: r.lng }, o.pickup) / 1000; return { uid: r.uid, km, score: km - BONUS_KM[trustOf(r, settings).level] }; })
