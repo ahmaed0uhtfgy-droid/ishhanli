@@ -169,7 +169,7 @@ export async function loadSettings(env) {
     company: Object.fromEntries(COMPANY_KEYS.map((k) => [k, typeof d.company?.[k] === 'string' ? d.company[k] : COMPANY_DEFAULT[k]])),
     categories: d.categories && Object.keys(d.categories).length ? d.categories : D.categories,
     sizes: (() => { const z = d.sizes && Object.keys(d.sizes).length && !legacyJumbo(d) ? d.sizes : D.sizes; return z.xlarge ? z : { ...z, xlarge: D.sizes.xlarge }; })(), // الجامبو حجم أساسي: لو مش متخزّن بيتضاف تلقائياً
-    codEnabled: d.codEnabled === true, codCommissionPct: Math.round(num(d.codCommissionPct, D.codCommissionPct, 0, 30) * 10) / 10,
+    codEnabled: d.codEnabled === true && !(d.dcEnabled === undefined ? D.dcEnabled : d.dcEnabled === true), codCommissionPct: Math.round(num(d.codCommissionPct, D.codCommissionPct, 0, 30) * 10) / 10,
     codPeriodDays: Math.floor(num(d.codPeriodDays, D.codPeriodDays, 1, 31)), codGraceDays: Math.floor(num(d.codGraceDays, D.codGraceDays, 0, 30)),
     codMaxAmount: Math.floor(num(d.codMaxAmount, D.codMaxAmount, 100, 1000000)), codBlockScope: d.codBlockScope === 'all' ? 'all' : 'cod',
     adminShowLegacy: d.adminShowLegacy === true,
@@ -300,7 +300,7 @@ export function sanitizeSettings(b) {
     instapay: { handle: String(b.instapay?.handle || '').slice(0, 80), name: String(b.instapay?.name || '').slice(0, 80) },
     company: Object.fromEntries(COMPANY_KEYS.map((k) => [k, String(b.company?.[k] ?? COMPANY_DEFAULT[k]).trim().slice(0, k === 'about' ? 800 : 160)])),
     categories: table(b.categories), sizes: table(b.sizes),
-    codEnabled: b.codEnabled === true, codCommissionPct: Math.round(n(b.codCommissionPct ?? DEFAULTS.codCommissionPct, 0, 30) * 10) / 10,
+    codEnabled: b.codEnabled === true && b.dcEnabled !== true, codCommissionPct: Math.round(n(b.codCommissionPct ?? DEFAULTS.codCommissionPct, 0, 30) * 10) / 10,
     codPeriodDays: Math.floor(n(b.codPeriodDays ?? DEFAULTS.codPeriodDays, 1, 31)), codGraceDays: Math.floor(n(b.codGraceDays ?? DEFAULTS.codGraceDays, 0, 30)),
     codMaxAmount: Math.floor(n(b.codMaxAmount ?? DEFAULTS.codMaxAmount, 100, 1000000)), codBlockScope: b.codBlockScope === 'all' ? 'all' : 'cod',
     adminShowLegacy: b.adminShowLegacy === true,

@@ -2607,6 +2607,13 @@ const ROUTES = {
   async 'admin/settings/save'(c) {
     const admin = await need(c, ['admin']);
     const clean = sanitizeSettings(c.body);
+    const prev = await loadSettings(c.env);
+    if (clean.dcEnabled !== prev.dcEnabled) { // تبديل نظام الدفع: ممنوع وفي فلوس/عمليات معلّقة على النظام الحالي
+      const open = clean.dcEnabled
+        ? (await Promise.all([F.count(c.env, 'orders', { eq: { escrow_status: 'held' } }), F.count(c.env, 'withdrawals', { eq: { status: 'pending' } }), F.count(c.env, 'disputes', { eq: { status: 'open' } }), F.count(c.env, 'refunds', { eq: { status: 'pending' } })])).reduce((a, b) => a + b, 0)
+        : await F.count(c.env, 'dc_pay', { eq: { status: 'pending' } });
+      if (open > 0) throw new HttpError(409, clean.dcEnabled ? 'switch_blocked_escrow' : 'switch_blocked_direct');
+    }
     await F.run(c.env, [F.set('settings/pricing', { k: 'pricing', v: JSON.stringify(clean) }), auditLog(admin, 'settings.save', { meta: { perKm: clean.perKm, commissionPct: clean.commissionPct, offersEnabled: clean.offersEnabled, profileEditEnabled: clean.profileEditEnabled, profileEditCooldownDays: clean.profileEditCooldownDays } })]);
     clearSettingsCache();
     return { settings: await loadSettings(c.env) };

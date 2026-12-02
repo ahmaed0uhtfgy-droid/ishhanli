@@ -393,6 +393,10 @@ const NEAR = { lat: 30.05, lng: 31.24 }, FAR = { lat: 31.2001, lng: 29.9187 }; /
 // ===== 7) الأدمن يقفل النظام =====
 FS.patch('users/drvFF', { dc_gross: 5000 });
 check('عليه 5000 = متوقف', (await call('drvFF', 'dc/summary', {}, eS)).blocked === true);
+// حارس التبديل (مرحلة 1): سداد سواقين معلّق في الدفع المباشر = ممنوع التبديل لنظام الضمان
+{ FS.list('dc_pay').filter((p) => p.status === 'pending').length || FS.set('dc_pay/guard1', { id: 'guard1', driver_id: 'drvFF', status: 'pending', created_at: Date.now() });
+  await bad('تبديل ممنوع وفي سداد معلّق', save({ dcEnabled: false }), 409, 'switch_blocked_direct');
+  FS.list('dc_pay').filter((p) => p.status === 'pending').forEach((p) => FS.patch(`dc_pay/${p.id}`, { status: 'approved' })); }
 await ok('الأدمن يقفل النظام', save({ dcEnabled: false }));
 { const d1 = await mk(); check('النظام مقفول = رجعنا لنظام الضمان', dataOf(d1.id).payMode === 'after' && dataOf(d1.id).direct === false);
   await ok('مفيش توقيف والنظام مقفول', call('drvFF', 'orders/accept', { orderId: d1.id }, eS));

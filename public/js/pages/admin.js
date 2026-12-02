@@ -9,7 +9,8 @@ import { hydrate, imgTag } from '../storage.js';
 import { toCsv, downloadCsv, downloadJson } from '../csv.js';
 
 const TABS = ['overview', 'activity', 'customers', 'drivers', 'companies', 'joins', 'users', 'orders', 'reports', 'disputes', 'refunds', 'payments', 'withdrawals', 'cod', 'finance', 'dc', 'cf', 'partners', 'fines', 'coupons', 'referrals', 'settings', 'blog', 'blacklist', 'audit', 'monitoring'];
-const LEGACY_TABS = ['payments', 'withdrawals', 'disputes', 'refunds', 'cod']; // تبويبات نظام الضمان القديم: مخفية لما الدفع المباشر شغّال (إلا لو الأدمن فعّل إظهارها)
+const LEGACY_TABS = ['payments', 'withdrawals', 'disputes', 'refunds', 'cod', 'coupons']; // تبويبات نظام الضمان فقط: بتختفي لما الدفع المباشر شغّال
+const DIRECT_TABS = ['dc', 'fines']; // تبويبات الدفع المباشر فقط: بتختفي لما نظام الضمان شغّال // تبويبات نظام الضمان القديم: مخفية لما الدفع المباشر شغّال (إلا لو الأدمن فعّل إظهارها)
 // التبويبات متجمّعة في 5 أقسام بدل صف واحد طويل: القسم فوق، وتبويباته تحته
 const GROUPS = [
   { id: 'home', icon: 'home', tabs: ['overview', 'activity'] },
@@ -19,7 +20,7 @@ const GROUPS = [
   { id: 'system', icon: 'gear', tabs: ['settings', 'blog', 'blacklist', 'audit', 'monitoring'] },
 ];
 const TAB_BADGE = { joins: 'users', payments: 'payments', withdrawals: 'withdrawals', disputes: 'disputes', refunds: 'refunds', reports: 'reports' }; // التبويب ← مفتاح الشارة
-const legacyHidden = () => state.settings?.dcEnabled !== false && state.settings?.adminShowLegacy !== true;
+const legacyHidden = () => state.settings?.dcEnabled !== false; // نظام واحد بس ظاهر: مفيش خيار إظهار القديم
 const onError = (e) => toast(errMsg(e), true);
 const imgs = (refs) => html`<div class="photos">${(refs || []).filter(Boolean).map((r) => raw(imgTag(r)))}</div>`;
 const roleKey = (u) => (u.accountType === 'company' ? 'auth.roleCompany' : 'auth.role' + (u.role === 'driver' ? 'Driver' : 'Customer'));
@@ -52,7 +53,7 @@ function applyBadges(root) {
 }
 
 export function renderAdmin(el, tab) {
-  const shown = shownTabs = legacyHidden() ? TABS.filter((k) => !LEGACY_TABS.includes(k)) : TABS;
+  const shown = shownTabs = TABS.filter((k) => !(legacyHidden() ? LEGACY_TABS : DIRECT_TABS).includes(k));
   if (!shown.includes(tab)) tab = 'overview';
   const grp = GROUPS.find((g) => g.tabs.includes(tab)), sub = grp.tabs.filter((k) => shown.includes(k));
   render(el, html`<div class="page-head"><h1>${t('admin.title')}</h1></div>
@@ -690,7 +691,10 @@ function settings(body) {
     ${REF.map(([nm, km, half, jumbo]) => html`<tr><td>${nm}</td><td class="num">≈${fmtNum(km, 0)}</td><td class="num">${fmtNum(half, 0)}</td><td class="num">${fmtNum(half / km, 1)}</td><td class="num"><b data-ex="half_ton:${km}"></b></td><td class="num">${jumbo ? fmtNum(jumbo, 0) : '—'}</td><td class="num">${jumbo ? html`<b data-ex="jumbo:${km}"></b>` : '—'}</td></tr>`)}</tbody></table></div>
     <p class="hint">${t('admin.simple.refNote')}</p></div>
     <details class="card stack"><summary><b>${t('admin.simple.adv')}</b></summary>`;
-  render(body, html`<form id="sf" class="stack">${simpleCard}<div class="card stack"><h3>${t('admin.pricing')}</h3><div class="formula" style="margin:0">${t('landing.formula')}</div>
+  const paySysCard = html`<div class="card stack"><h3>${t('admin.s.paySystem')}</h3><p class="hint">${t('admin.s.paySystemHint')}</p>
+     <label class="row"><input type="radio" name="paySys" value="direct" ${S.dcEnabled === true ? 'checked' : ''}> <span>${t('admin.s.paySys.direct')}</span></label>
+     <label class="row"><input type="radio" name="paySys" value="escrow" ${S.dcEnabled === true ? '' : 'checked'}> <span>${t('admin.s.paySys.escrow')}</span></label></div>`;
+  render(body, html`<form id="sf" class="stack">${paySysCard}${simpleCard}<div class="card stack"><h3>${t('admin.pricing')}</h3><div class="formula" style="margin:0">${t('landing.formula')}</div>
     <div class="grid-3">${num('perKm', 'perKm')}${num('minPrice', 'minPrice')}${num('commissionPct', 'commissionPct')}</div>
     <div class="grid-3">${num('newDriver.orders', 'newDriverOrders', 1)}${num('newDriver.commissionPct', 'newDriverPct')}</div></div>
     <div class="card stack"><h3>${t('admin.categories')}</h3>${kvRows('categories', S.categories)}</div>
@@ -719,8 +723,6 @@ function settings(body) {
     <div class="card stack"><h3>${t('admin.radius.title')}</h3><p class="hint">${t('admin.radius.hint')}</p>
       <label class="f">${t('admin.s.jobsRadiusKm')}<input type="number" name="jobsRadiusKm" min="0" max="500" step="0.5" inputmode="decimal" value="${S.jobsRadiusKm ?? 15}" required></label></div>
     <div class="card stack"><h3>${t('admin.dc.settingsTitle')}</h3><p class="hint">${t('admin.dc.settingsHint')}</p>
-      <label class="row"><input type="checkbox" name="dcEnabled" ${S.dcEnabled === true ? 'checked' : ''}> <span>${t('admin.s.dcEnabled')}</span></label>
-      <label class="row"><input type="checkbox" name="adminShowLegacy" ${S.adminShowLegacy === true ? 'checked' : ''}> <span>${t('admin.s.showLegacy')}</span></label>
       <div class="grid-2"><label class="f">${t('admin.s.dcPct')}<input type="number" name="dcPct" min="0" max="50" step="0.1" inputmode="decimal" value="${S.dcPct ?? 2}" required></label>
         <label class="f">${t('admin.s.dcLimit')}<input type="number" name="dcLimit" min="1" max="100000000" step="1" inputmode="numeric" value="${S.dcLimit ?? 1000}" required></label>
         <label class="f">${t('admin.s.dcAutoHours')}<input type="number" name="dcAutoCompleteHours" min="0" max="720" step="1" inputmode="numeric" value="${S.dcAutoCompleteHours ?? 24}" required></label>
@@ -774,6 +776,12 @@ function settings(body) {
       <p class="hint">${t('admin.referralGo')} <a href="#/admin/referrals">${t('admin.tab.referrals')}</a></p></div>
     <p class="err" id="serr" role="alert"></p><div><button class="btn primary" type="submit">${t('common.save')}</button></div></form>`);
   const f = $('#sf', body);
+  // نظام دفع واحد بس ظاهر: الحقول بتتخبّى (مش بتتمسح) فالقيم بتفضل محفوظة ولو رجّعت النظام التاني
+  const sysEls = (names, scope) => names.map((n) => f.elements[n]?.closest(scope)).filter(Boolean);
+  const ESC_ONLY = [...sysEls(['codEnabled', 'cancelPaidDriverPct', 'instapay.handle'], '.card'), ...sysEls(['commissionPct', 'newDriver.orders', 'newDriver.commissionPct', 'autoReleaseHours', 'prepaidGraceMin', 'minWithdraw', 'mismatchCompensation', 'mismatchMaxPer30d', 'testPayments'], 'label')];
+  const DIR_ONLY = sysEls(['dcPct', 'finesEnabled', 'dcPerKm'], '.card');
+  const applySys = () => { const direct = f.elements.paySys.value === 'direct'; ESC_ONLY.forEach((e) => { e.hidden = direct; }); DIR_ONLY.forEach((e) => { e.hidden = !direct; }); };
+  $$('input[name=paySys]', f).forEach((r) => r.addEventListener('change', applySys)); applySys();
   // أمثلة حيّة: نفس معادلة السيرفر لفئة بمعامل 1 — (سعر الفتح + سعر الكيلو × المسافة) وبحد أدنى (حد العربية أو الحد العام)
   // نفس calcPrice في السيرفر: لو سعر كيلو العربية > 0 بنحسب (فتح + كيلو×مسافة) بحد أدنى العربية؛ لو 0 بنرجع للسعر العام (متقدّم) × المسافة بالحد الأدنى العام (من غير سعر فتح). بمعامل فئة/حجم = 1.
   const sysPrice = (k, km) => {
@@ -816,7 +824,7 @@ function settings(body) {
           dcPerKm: n('dcPerKm'), fineCreditToWallet: f.elements.fineCreditToWallet.checked, vehiclePricing: Object.fromEntries(['pickup', 'half_ton', 'jumbo', 'truck'].map((k) => [k, Object.fromEntries(['base', 'perKm', 'minPrice', 'kmFee'].map((f) => [f, n(`vp.${k}.${f}`)]))])),
           finesEnabled: f.elements.finesEnabled.checked, ...Object.fromEntries(['fineFreeCancelMin', 'fineWaitMin', 'fineEnRouteAmount', 'fineArrivedAmount', 'fineClaimHours', 'fineObjectHours', 'fineDriverSharePct', 'fineCollectorPct', 'fineMonthlyCap', 'fineMaxClaimsPerDay', 'fineBlockLimit', 'samePickupMeters', 'samePickupMax'].map((k) => [k, n(k)])),
           cfEnabled: f.elements.cfEnabled.checked, cfType: f.elements.cfType.value, cfValue: n('cfValue'), cfLimit: n('cfLimit'),
-          dcEnabled: f.elements.dcEnabled.checked, adminShowLegacy: f.elements.adminShowLegacy.checked, dcPct: n('dcPct'), dcLimit: n('dcLimit'), dcAutoCompleteHours: n('dcAutoCompleteHours'), jobsRadiusKm: n('jobsRadiusKm'), dcPay: { wallet: f.elements['dcPay.wallet'].value.trim(), walletName: f.elements['dcPay.walletName'].value.trim() },
+          dcEnabled: f.elements.paySys.value === 'direct', dcPct: n('dcPct'), dcLimit: n('dcLimit'), dcAutoCompleteHours: n('dcAutoCompleteHours'), jobsRadiusKm: n('jobsRadiusKm'), dcPay: { wallet: f.elements['dcPay.wallet'].value.trim(), walletName: f.elements['dcPay.walletName'].value.trim() },
           vehicleGuide: Object.fromEntries(['pickup', 'half_ton', 'jumbo', 'truck'].map((k) => [k, { maxKg: n(`vg.${k}.maxKg`), size: f.elements[`vg.${k}.size`].value }])),
           passengersEnabled: f.elements.passengersEnabled.checked, passengerClasses: readKv('passengerClasses'),
           levelDiscountPct: { trusted: n('levelDiscountPct.trusted'), pro: n('levelDiscountPct.pro'), elite: n('levelDiscountPct.elite') },
