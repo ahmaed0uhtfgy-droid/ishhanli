@@ -48,6 +48,7 @@ registerRows([
   ['admin.joinedAt', 'تاريخ التسجيل', 'Registered at'],
   ['admin.title', 'لوحة التحكم', 'Admin dashboard'],
   ['admin.tab.overview', 'نظرة عامة', 'Overview'],
+  ['admin.tab.activity', 'نشاط الموقع', 'Site activity'],
   ['admin.tab.payments', 'المدفوعات', 'Payments'],
   ['admin.tab.users', 'كل المستخدمين', 'All users'],
   ['admin.tab.orders', 'الطلبات', 'Orders'],

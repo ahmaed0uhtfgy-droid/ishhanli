@@ -8,11 +8,11 @@ import { $, $$, html, raw, render, toast, errMsg, busy, spinner, stamp, orderNo,
 import { hydrate, imgTag } from '../storage.js';
 import { toCsv, downloadCsv, downloadJson } from '../csv.js';
 
-const TABS = ['overview', 'customers', 'drivers', 'companies', 'joins', 'users', 'orders', 'reports', 'disputes', 'refunds', 'payments', 'withdrawals', 'cod', 'finance', 'dc', 'cf', 'partners', 'fines', 'coupons', 'referrals', 'settings', 'blog', 'blacklist', 'audit', 'monitoring'];
+const TABS = ['overview', 'activity', 'customers', 'drivers', 'companies', 'joins', 'users', 'orders', 'reports', 'disputes', 'refunds', 'payments', 'withdrawals', 'cod', 'finance', 'dc', 'cf', 'partners', 'fines', 'coupons', 'referrals', 'settings', 'blog', 'blacklist', 'audit', 'monitoring'];
 const LEGACY_TABS = ['payments', 'withdrawals', 'disputes', 'refunds', 'cod']; // تبويبات نظام الضمان القديم: مخفية لما الدفع المباشر شغّال (إلا لو الأدمن فعّل إظهارها)
 // التبويبات متجمّعة في 5 أقسام بدل صف واحد طويل: القسم فوق، وتبويباته تحته
 const GROUPS = [
-  { id: 'home', icon: 'home', tabs: ['overview'] },
+  { id: 'home', icon: 'home', tabs: ['overview', 'activity'] },
   { id: 'people', icon: 'users', tabs: ['customers', 'drivers', 'companies', 'joins', 'users'] },
   { id: 'ops', icon: 'box', tabs: ['orders', 'reports', 'disputes', 'refunds', 'payments', 'withdrawals', 'cod'] },
   { id: 'money', icon: 'coins', tabs: ['finance', 'dc', 'cf', 'partners', 'fines', 'coupons', 'referrals'] },
@@ -62,7 +62,7 @@ export function renderAdmin(el, tab) {
   // شارات الأعداد المعلّقة (استعلامات خفيفة على index الحالة) — كل 20 ثانية
   const badges = gpoll(['orders', 'users', 'withdrawals', 'disputes', 'refunds', 'reports'], () => api('admin/badges'), 20000, ({ badges: b }) => { lastBadges = b; badgesReady = true; applyBadges(el); }, { dedupe: true });
   const body = $('#body', el);
-  const stop = { overview, finance, payments, users, customers, drivers, companies, joins, orders, withdrawals, disputes, refunds, reports, coupons, referrals, cod, dc, cf, partners, fines, settings, blog, blacklist, audit, monitoring }[tab](body, badges);
+  const stop = { overview, activity, finance, payments, users, customers, drivers, companies, joins, orders, withdrawals, disputes, refunds, reports, coupons, referrals, cod, dc, cf, partners, fines, settings, blog, blacklist, audit, monitoring }[tab](body, badges);
   return () => { badges(); stop?.(); };
 }
 
@@ -342,7 +342,8 @@ function orders(body) {
     <input id="qs" type="search" placeholder="${t('admin.searchOrders')}" style="max-width:240px"><input id="od" type="date" style="max-width:150px" aria-label="${t('admin.fin.from')}" title="${t('admin.fin.from')}"><input id="ot" type="date" style="max-width:150px" aria-label="${t('admin.fin.to')}" title="${t('admin.fin.to')}"><button class="btn ghost sm" id="csv">${t('admin.exportCsv')}</button></div><div id="tbl">${spinner()}</div><div class="row" id="more" hidden style="justify-content:center;margin-top:1rem"><button class="btn ghost" id="moreb">${t('admin.loadMore')}</button></div>`);
   const sel = $('#fs', body), qs = $('#qs', body), more = $('#more', body);
   const inRange = () => { const f = $('#od', body).value, tt = $('#ot', body).value; const fms = f ? new Date(f + 'T00:00:00').getTime() : 0, tms = tt ? new Date(tt + 'T23:59:59.999').getTime() : 0; return (ms) => (!fms || (ms || 0) >= fms) && (!tms || (ms || 0) <= tms); };
-  const p = gpoll(['orders'], () => api('orders/list', { status: sel.value, q, limit }), 15000, ({ orders: rows }) => {
+  const lookup = () => /^[A-Za-z0-9]{15,40}$/.test(q) || q.replace(/\D/g, '').length >= 8; // رقم طلب كامل أو موبايل: بحث مباشر بدل آخر 300 طلب
+  const p = gpoll(['orders'], () => (lookup() ? api('admin/find', { q }) : api('orders/list', { status: sel.value, q, limit, from: $('#od', body).value, to: $('#ot', body).value })), 15000, ({ orders: rows }) => {
     const ok = inRange(), shown = rows.filter((o) => ok(o.createdAt));
     last = shown; // التصدير بيطلع النتائج المعروضة (بعد فلتر التاريخ)
     more.hidden = !(rows.length >= limit && limit < 300 && !q);
@@ -652,6 +653,11 @@ function partners(body) { // المواقع المربوطة: الوحدة بت�
   let dead = false, stop = null;
   import('./admin-partners.js').then((m) => { if (!dead) stop = m.renderAdminPartners(body) || stop; }).catch(onError);
   return () => { dead = true; stop?.(); };
+}
+function activity(body) { // نشاط الموقع (يوم + رسم بياني + بحث): الوحدة بتتحمّل عند فتح التبويب بس
+  render(body, spinner()); let stop = () => {}, dead = false;
+  import('./admin-activity.js').then((m) => { if (!dead) stop = m.renderActivity(body) || stop; }).catch(onError);
+  return () => { dead = true; stop(); };
 }
 function blog(body) { // المقالات (SEO): الوحدة بتتحمّل عند فتح التبويب بس
   render(body, spinner()); let stop = () => {}, dead = false;

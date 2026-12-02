@@ -7,6 +7,7 @@ import { loadSettings, clearSettingsCache, sanitizeSettings, distanceKm, calcPri
 import { cfOn, cfBlocked, cfDue, dcDue, dcBlocked, dcPayable, dcFeesOn, kmFeeOf, vehicleOfSize, fineCredit } from '../_lib/logic.js';
 import { saveFile, ownFiles, readFile } from '../_lib/files.js';
 import { notify, dispatchNewOrder, notifyOpenNearby, adminIds, orderNo, pushEnabled, renderMsg } from '../_lib/push.js';
+import { isDay, cairoDayRange, cairoDayOf } from '../_lib/day.js';
 import { trustOf } from '../_lib/trust.js';
 import * as Blog from '../_lib/blog.js';
 import { flushMetrics, recordError, sentryCapture } from '../_lib/metrics.js';
@@ -651,7 +652,11 @@ const ROUTES = {
         : (await F.query(c.env, 'orders', { eq: { status: 'open' }, limit: cap })).sort(byDesc('created_at'));
     } else {
       const status = c.body.status ? String(c.body.status) : null, lim = String(c.body.q ?? '').trim() ? 300 : int(c.body.limit ?? 200, 1, 300); // مع البحث بنفحص آخر 300 طلب
-      rows = status ? (await F.query(c.env, 'orders', { eq: { status }, limit: lim })).sort(byDesc('created_at'))
+      const from = isDay(c.body.from) ? cairoDayRange(c.body.from).start : 0, to = isDay(c.body.to) ? cairoDayRange(c.body.to).end : 0;
+      if (from || to) { // فلتر تاريخ من السيرفر (أي يوم قديم): بنفلتر الحالة في الذاكرة عشان نتجنب فهرس مركّب
+        const range = [...(from ? [['created_at', '>=', from]] : []), ...(to ? [['created_at', '<', to]] : [])];
+        rows = (await F.query(c.env, 'orders', { range, order: ['created_at', 'desc'], limit: 300 })).filter((r) => !status || r.status === status);
+      } else rows = status ? (await F.query(c.env, 'orders', { eq: { status }, limit: lim })).sort(byDesc('created_at'))
         : await F.query(c.env, 'orders', { order: ['created_at', 'desc'], limit: lim });
     }
     let objs = rows.map(hydrateOrder), extra = {};
@@ -1625,6 +1630,76 @@ const ROUTES = {
   },
 
   // إحصائيات على كل الطلبات بتجميع Firestore (count/sum) من غير قراءة المستندات. اليومي من عدّادات daily.
+  // كل اللي حصل في يوم معيّن (بتوقيت القاهرة): الطلبات، المستخدمين الجدد، المقالات، وخط زمني بالأحداث. للأدمن بس، بيتفتح يدوي (مش Polling)
+  async 'admin/day'(c) {
+    const admin = await need(c, ['admin']);
+    const day = String(c.body.date ?? ''); if (!isDay(day)) throw new HttpError(400, 'bad_date');
+    const E = c.env, { start, end } = cairoDayRange(day), rng = (f) => [[f, '>=', start], [f, '<', end]], LIM = 300;
+    const [created, touched, users, artC, artP] = await Promise.all([
+      F.query(E, 'orders', { range: rng('created_at'), order: ['created_at', 'asc'], limit: LIM }),
+      F.query(E, 'orders', { range: rng('updated_at'), order: ['updated_at', 'asc'], limit: LIM }),
+      F.query(E, 'users', { range: rng('created_at'), order: ['created_at', 'asc'], limit: LIM }),
+      F.query(E, 'articles', { range: rng('created_at'), order: ['created_at', 'asc'], limit: 100 }),
+      F.query(E, 'articles', { range: rng('published_at'), order: ['published_at', 'asc'], limit: 100 }),
+    ]);
+    const brief = (r) => { const o = orderOut(hydrateOrder(r), admin, { brief: true }); return { id: o.id, no: orderNo(o.id), status: o.status, price: o.price, createdAt: o.createdAt, customerName: o.customerName, customerPhone: o.customerPhone, driverName: o.driverName || '', pickup: o.pickup?.address || '', dropoff: o.dropoff?.address || '' }; };
+    const orders = created.map(brief), byStatus = {}; for (const o of orders) byStatus[o.status] = (byStatus[o.status] || 0) + 1;
+    const events = [];
+    for (const r of touched) { // أحداث الطلبات (من سجل الحالات) اللي حصلت في اليوم
+      const o = hydrateOrder(r), who = (id) => (id === o.customerId ? o.customerName : id === o.driverId ? o.driverName : id) || '';
+      for (const e of o.log || []) if (e.at >= start && e.at < end) events.push({ at: e.at, type: 'order', id: o.id, no: orderNo(o.id), status: e.status, note: e.note || '', by: who(e.by) });
+    }
+    for (const r of users) events.push({ at: r.created_at, type: 'user', uid: r.uid, name: r.name || '', phone: r.phone || '', role: r.account_type === 'company' ? 'company' : r.role });
+    for (const r of artP) events.push({ at: r.published_at, type: 'article', id: r._id, title: r.title || '', status: 'published' });
+    events.sort((a, b) => a.at - b.at);
+    return {
+      date: day, start, end, orders, events,
+      users: users.map((r) => ({ uid: r.uid, name: r.name || '', phone: r.phone || '', role: r.account_type === 'company' ? 'company' : r.role, status: r.status, createdAt: r.created_at })),
+      totals: { orders: orders.length, byStatus, newCustomers: users.filter((r) => r.role === 'customer').length, newDrivers: users.filter((r) => r.role === 'driver').length, articlesCreated: artC.length, articlesPublished: artP.length },
+      truncated: created.length >= LIM || touched.length >= LIM || users.length >= LIM,
+    };
+  },
+
+  // رسم بياني بالأيام: طلبات اتعملت (ومنها كام خلص/اتلغى)، عملاء وسواقين جداد، مقالات منشورة. بيتخزّن 30 دقيقة (قراءة واحدة) عشان ما يكلّفش قراءات كل مرة
+  async 'admin/chart'(c) {
+    await need(c, ['admin']);
+    const n = int(c.body.days ?? 30, 7, 60), E = c.env, t = now();
+    const cache = c.body.refresh === true ? null : await F.get(E, 'stats_daily/chart');
+    if (cache && cache.days === n && t - cache.at < 1800e3) return { ...JSON.parse(cache.v), cached: true, cachedAt: cache.at };
+    const days = Array.from({ length: n }, (_, i) => cairoDayOf(t - (n - 1 - i) * 864e5)), since = cairoDayRange(days[0]).start, CAP = 1500;
+    const [os, us, ars] = await Promise.all([
+      F.query(E, 'orders', { range: [['created_at', '>=', since]], order: ['created_at', 'asc'], limit: CAP }),
+      F.query(E, 'users', { range: [['created_at', '>=', since]], order: ['created_at', 'asc'], limit: CAP }),
+      F.query(E, 'articles', { range: [['published_at', '>=', since]], order: ['published_at', 'asc'], limit: 500 }),
+    ]);
+    const rows = Object.fromEntries(days.map((d) => [d, { day: d, orders: 0, completed: 0, cancelled: 0, customers: 0, drivers: 0, articles: 0 }]));
+    for (const r of os) { const b = rows[cairoDayOf(r.created_at)]; if (b) { b.orders++; if (r.status === 'completed') b.completed++; if (r.status === 'cancelled') b.cancelled++; } }
+    for (const r of us) { const b = rows[cairoDayOf(r.created_at)]; if (b) { if (r.role === 'driver') b.drivers++; else if (r.role === 'customer') b.customers++; } }
+    for (const r of ars) { const b = rows[cairoDayOf(r.published_at)]; if (b) b.articles++; }
+    const out = { days: days.map((d) => rows[d]), generatedAt: t, truncated: os.length >= CAP || us.length >= CAP };
+    await F.run(E, [F.set('stats_daily/chart', { at: t, days: n, v: JSON.stringify(out) })]);
+    return { ...out, cached: false };
+  },
+
+  // الوصول لطلب معيّن: رقم الطلب كامل (id)، أو موبايل العميل/السواق (آخر 50 طلب ليه). رقم الـ6 حروف بيتدوّر عليه في آخر 300 طلب أو يوم محدد من تبويب الطلبات
+  async 'admin/find'(c) {
+    const admin = await need(c, ['admin']);
+    const q = String(c.body.q ?? '').trim().replace(/^#/, '').slice(0, 60), E = c.env;
+    if (q.length < 3) throw new HttpError(400, 'bad_input');
+    const brief = (r) => { const o = orderOut(hydrateOrder(r), admin, { brief: true }); return { id: o.id, no: orderNo(o.id), status: o.status, price: o.price, createdAt: o.createdAt, customerName: o.customerName, customerPhone: o.customerPhone, driverName: o.driverName || '' }; };
+    if (/^[A-Za-z0-9]{15,40}$/.test(q)) { const r = await F.get(E, `orders/${q}`); return { orders: r ? [brief(r)] : [], users: [] }; }
+    const digits = q.replace(/\D/g, '');
+    if (digits.length >= 8) {
+      const us = (await F.query(E, 'users', { eq: { phone: digits }, limit: 5 })).concat(digits.startsWith('0') ? [] : await F.query(E, 'users', { eq: { phone: '0' + digits }, limit: 5 }));
+      const seen = new Map(); for (const u of us) seen.set(u.uid, u);
+      const lists = await Promise.all([...seen.keys()].slice(0, 3).flatMap((uid) => [F.query(E, 'orders', { eq: { customer_id: uid }, limit: 50 }), F.query(E, 'orders', { eq: { driver_id: uid }, limit: 50 })]));
+      const ord = new Map(); for (const r of lists.flat()) ord.set(r._id, r);
+      return { users: [...seen.values()].map((u) => ({ uid: u.uid, name: u.name || '', phone: u.phone || '', role: u.role, status: u.status, createdAt: u.created_at })), orders: [...ord.values()].sort(byDesc('created_at')).slice(0, 50).map(brief) };
+    }
+    const rows = (await F.query(E, 'orders', { order: ['created_at', 'desc'], limit: 300 })).filter((r) => String(r._id).toLowerCase().startsWith(q.toLowerCase()));
+    return { orders: rows.map(brief), users: [] };
+  },
+
   async 'admin/stats'(c) {
     await need(c, ['admin']);
     const E = c.env, TERMINAL = ['completed', 'cancelled', 'resolved'];

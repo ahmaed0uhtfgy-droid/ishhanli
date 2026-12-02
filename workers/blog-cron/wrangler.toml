@@ -1,0 +1,11 @@
+# Worker منفصل عن موقع Pages (مش بيتنشر مع الموقع). لو هتركّبه من لوحة Cloudflare اتبع README.md بدل الملف ده.
+name = "ishhanli-blog-cron"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[triggers]
+crons = ["*/30 * * * *"] # كل 30 دقيقة (UTC). كل تشغيل بيولّد مقال واحد لو فيه ناقص النهارده
+
+[vars]
+TARGET_URL = "https://ishhanli.pages.dev/api/blog/cron"
+# BLOG_CRON_KEY: Secret (مش هنا): wrangler secret put BLOG_CRON_KEY، أو من اللوحة
