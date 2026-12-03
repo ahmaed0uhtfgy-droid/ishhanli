@@ -12,7 +12,8 @@ import { initEstimate } from './pages/estimate-widget.js';
 import { showLanding, hideLanding, lpPublicPricing } from './landing.js';
 import { initErrorReporting } from './report.js';
 import { loadLeaflet } from './leaflet-loader.js';
-import { inboxTick } from './inbox-sync.js';
+import { inboxFetch, INBOX_KINDS } from './inbox-sync.js';
+import { gpoll } from './sync.js';
 // رسالة الفشل الصادقة: «مفيش اتصال» بس لو الشبكة فعلاً وقعت أو تحميل ملف فشل؛ أي خطأ تاني بيتعرض بكوده عشان نعرف السبب الحقيقي (بدل ما كل حاجة تتسمّى «مفيش اتصال»)
 const netErr = (e) => e?.code === 'network' || /Failed to fetch|dynamically imported|Load failed|NetworkError/i.test(e?.message || ''); // «leaflet» مش من الشبكة: فشل ملف الخريطة بيتعرض برسالته هو مش «مفيش اتصال بالسيرفر»
 const failWhere = (e) => (e?.route ? 'api/' + e.route : String(e?.message || '').match(/\/(?:js|vendor)\/[^\s"')]+/)?.[0] || (navigator.onLine === false ? 'offline' : '')).slice(0, 70);
@@ -93,7 +94,8 @@ async function ensureAdmin2fa() {
 window.addEventListener('app:2fa-required', async () => { if (await askTotp()) route(); });
 
 // ===== صندوق الإشعارات (الجرس) =====
-const inbox = { items: [], unread: 0, total: null, open: false, menu: false, seen: null, timer: null };
+const inbox = { items: [], unread: 0, total: null, open: false, menu: false, seen: null };
+let inboxStop = null; // إيقاف دورة الجرس
 const ICON = {
   bell: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
   moon: '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
@@ -114,17 +116,12 @@ async function loadInbox({ quiet = true } = {}) {
     renderTopbar();
   } catch (e) { /* الجرس مش حرج: نسكت لو السيرفر مش متاح */ }
 }
-// استطلاع الجرس: عدّادين رخاص (قراءتين على Firestore) بدل قراءة كل الإشعارات (لحد 60 مستند) كل 45 ثانية من كل جهاز؛ القايمة بتتجاب بس لو العدد اتغيّر (أو الجرس اتفتح)
-async function pollInbox() {
-  if (!state.user || !state.profile) return;
-  try { await inboxTick(api, inbox, loadInbox); } catch { /* الجرس مش حرج: نسكت لو السيرفر مش متاح */ }
-}
+// استطلاع الجرس: بيسأل sync (مشترك مع باقي الصفحات، 0 قراءة) ومابيسألش inbox/count (قراءتين) غير لما عدّاد من INBOX_KINDS يتغيّر، أو كل دورتين كأمان؛ والقايمة بتتجاب بس لو العدد اتغيّر (أو الجرس اتفتح)
 function startInbox() {
-  clearInterval(inbox.timer); inbox.seen = null; inbox.items = []; inbox.unread = 0; inbox.total = null;
+  inboxStop?.(); inboxStop = null; inbox.seen = null; inbox.items = []; inbox.unread = 0; inbox.total = null;
   if (!state.user || !state.profile) return;
-  loadInbox(); inbox.timer = setInterval(() => { if (!document.hidden) pollInbox(); }, 45000);
+  inboxStop = gpoll(INBOX_KINDS, () => inboxFetch(api, inbox, loadInbox), 45000, () => {}, { every: 2, onError: () => {} }); // الجرس مش حرج: نسكت لو السيرفر مش متاح
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) pollInbox(); });
 const closePops = () => { if (inbox.open || inbox.menu) { inbox.open = inbox.menu = false; renderTopbar(); } };
 // ملاحظة مهمة: render() بيستبدل innerHTML، فبعد ما معالج الشريط يعيد الرسم الزرار المضغوط بيتشال من الـDOM، و e.target.closest('#topbar …') بيرجّع null
 // فكانت القايمة بتتقفل في نفس الضغطة (قايمة الحساب والجرس مكانوش بيتفتحوا). composedPath بيتحسب وقت الضغط فبيفضل صحيح.
@@ -175,7 +172,7 @@ function renderTopbar() {
     </div>
   </div>`);
 }
-async function doLogout() { await unregisterPush(); clearInterval(inbox.timer); inbox.menu = false; await signOut(auth); go('/'); }
+async function doLogout() { await unregisterPush(); inboxStop?.(); inboxStop = null; inbox.menu = false; await signOut(auth); go('/'); }
 window.addEventListener('app:logout', doLogout); // من زرار الخروج في الصفحة الرئيسية
 topbar.addEventListener('click', async (e) => {
   if (e.target.closest('#fup')) setFont(+1); if (e.target.closest('#fdown')) setFont(-1);

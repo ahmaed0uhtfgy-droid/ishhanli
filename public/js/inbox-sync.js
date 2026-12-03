@@ -5,3 +5,8 @@ export async function inboxTick(apiFn, inbox, load) {
   await load();
   return true;
 }
+
+// أنواع التغيير (من sync) اللي بتصاحب الإشعارات غالباً: لو ماتغيّرتش مابنسألش inbox/count (بيوفّر قراءات Firestore).
+export const INBOX_KINDS = ['orders', 'users', 'wallet', 'withdrawals', 'refunds', 'disputes', 'dc'];
+// دورة الجرس: أول مرة بتجيب القايمة مباشرة (من غير inbox/count زيادة)، وبعدها العدّادين بس.
+export const inboxFetch = (apiFn, inbox, load) => (inbox.seen ? inboxTick(apiFn, inbox, load) : load());

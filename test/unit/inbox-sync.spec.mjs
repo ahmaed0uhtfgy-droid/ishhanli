@@ -22,3 +22,21 @@ describe('inboxTick', () => {
     await expect(inboxTick(api, { seen: true, unread: 0, total: 0 }, load)).rejects.toThrow('network'); expect(load).not.toHaveBeenCalled();
   });
 });
+
+import { inboxFetch, INBOX_KINDS } from '../../public/js/inbox-sync.js';
+describe('inboxFetch + INBOX_KINDS', () => {
+  it('أول دورة: بتجيب القايمة مباشرة من غير inbox/count', async () => {
+    const api = vi.fn(), load = vi.fn(async () => {});
+    await inboxFetch(api, { seen: null, unread: 0, total: null }, load);
+    expect(load).toHaveBeenCalledTimes(1); expect(api).not.toHaveBeenCalled();
+  });
+  it('بعد كده: inbox/count بس، والقايمة لو العدد اتغيّر', async () => {
+    const api = vi.fn(async () => ({ unread: 3, total: 9 })), load = vi.fn(async () => {});
+    await inboxFetch(api, { seen: true, unread: 3, total: 9 }, load);
+    expect(api).toHaveBeenCalledWith('inbox/count', {}); expect(load).not.toHaveBeenCalled();
+  });
+  it('الأنواع كلها موجودة فعلاً في عدّادات السيرفر (ماحدش غلط في اسم)', async () => {
+    const { STAMP_KINDS } = await import('../../functions/_lib/firestore.js');
+    for (const k of INBOX_KINDS) expect(STAMP_KINDS).toContain(k);
+  });
+});
