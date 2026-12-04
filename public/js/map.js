@@ -1,10 +1,13 @@
 import { APP } from './config.js';
+import { state } from './state.js';
+
+const escAttr = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); // الإسناد نص بس (الأدمن بيكتبه)
 
 export function createMap(el, { center, zoom } = {}) {
   const map = L.map(el, { scrollWheelZoom: true, zoomControl: false, attributionControl: false, zoomSnap: 0.5, zoomDelta: 0.5 }).setView(center || APP.mapCenter, zoom || APP.mapZoom);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, className: 'map-tiles', keepBuffer: 4 }).addTo(map); // className: بيتلوّن بـ CSS (ألوان أهدى)
+  L.tileLayer(state.settings?.mapTileUrl || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, className: 'map-tiles', keepBuffer: 4 }).addTo(map); // className: بيتلوّن بـ CSS (ألوان أهدى)
   L.control.zoom({ position: 'bottomleft' }).addTo(map);
-  L.control.attribution({ prefix: false, position: 'bottomright' }).addAttribution('&copy; OpenStreetMap').addTo(map); // الإسناد مطلوب من OSM
+  L.control.attribution({ prefix: false, position: 'bottomright' }).addAttribution(escAttr(state.settings?.mapAttribution || '© OpenStreetMap')).addTo(map); // الإسناد مطلوب من OSM
   L.control.scale({ imperial: false, position: 'bottomright', maxWidth: 90 }).addTo(map);
   setTimeout(() => map.invalidateSize(), 150);
   return map;

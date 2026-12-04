@@ -54,6 +54,22 @@ export async function rateTake(env, kind, uid, windowMs, max, code = 'too_many_r
   throw new HttpError(429, code);
 }
 
+/** حد معدّل في ذاكرة السيرفر (من غير ما يكتب في Firestore): للمسارات المتكررة (Polling) اللي كل استدعاء فيها كان بيكلّف قراءة + كتابة زيادة على rl.
+ *  تقريبي (لكل isolate على حدة) بس الحماية من الإساءة الفعلية محفوظة لأن المسارات دي قراءة/تتبّع، وكل المسارات اللي بتكتب بيانات فضلت على الحد الصارم في Firestore. */
+const memHits = new Map();
+export function rateTakeMem(uid, windowMs, max, code = 'too_many_requests') {
+  const t = now();
+  let a = memHits.get(uid);
+  if (!a) {
+    if (memHits.size > 5000) { for (const [k, v] of memHits) if (!v.length || v[v.length - 1] <= t - windowMs) memHits.delete(k); if (memHits.size > 20000) memHits.clear(); } // سقف للذاكرة
+    a = []; memHits.set(uid, a);
+  }
+  while (a.length && a[0] <= t - windowMs) a.shift();
+  if (a.length >= max) throw new HttpError(429, code);
+  a.push(t);
+}
+export const _memHitsReset = () => memHits.clear(); // للاختبارات بس
+
 // ---------- تحويل الصفوف ----------
 const parseArr = (s) => { try { const a = JSON.parse(s || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
 export const userOut = (r) => r && ({
@@ -62,7 +78,7 @@ export const userOut = (r) => r && ({
   vehiclePhotoRef: r.vehicle_photo_ref, vehicleType: r.vehicle_type, phoneVerified: !!r.phone_verified, ratingSum: r.rating_sum,
   ratingCount: r.rating_count, completedOrders: r.completed_orders, cancelCount: r.cancel_count, latePoints: r.late_points || 0, addresses: parseArr(r.addresses),
   pwaSeenAt: r.pwa_seen_at || 0, profileEditedAt: r.profile_edited_at || 0, profileEditDays: r.profile_edit_days ?? null, createdAt: r.created_at,
-  fineDue: r.fine_due || 0, referralCode: r.referral_code || null, referredBy: r.referred_by || null, totpEnabled: !!r.totp_enabled,
+  fineDue: r.fine_due || 0, cpOrders: Math.max(0, r.cp_orders || 0), referralCode: r.referral_code || null, referredBy: r.referred_by || null, totpEnabled: !!r.totp_enabled,
   accountType: r.account_type || 'individual', companyName: r.company_name || null, commercialRegRef: r.commercial_reg_ref || null, taxCardRef: r.tax_card_ref || null, selfieRef: r.selfie_ref || null, fleetSize: r.fleet_size || null,
 });
 // سواق تابع لشركة شحن: بياناته (بطاقة/رخصة/لوحة) بتتسجّل عشان لو الشحنة اتلفت أو اتسرقت يبقى معروف مين استلمها
@@ -113,9 +129,13 @@ export function orderUpdate(_env, o, patch, log) {
   // عمولة السواق (dc): المكسب اتسجّل على السواق وقت قبول الطلب المباشر (dcAmount). لو الطلب اتلغى / السواق خرج منه قبل الإكمال بنشيله من dc_gross (الإكمال بيصفّر dcAmount فمايترجّعش بعد كده)
   const dback = o.dcAmount > 0 && o.driverId && (patch.status === 'cancelled' || patch.driverId === null);
   if (dback) { data.dcAmount = 0; data.dcRefunded = o.dcAmount; }
+  // باقة العميل: الطلب اتحسب على العميل وقت الإنشاء (cpCounted). لو اتلغى بنشيله من العدّاد مرة واحدة بس
+  const cpback = o.cpCounted === true && o.customerId && patch.status === 'cancelled';
+  if (cpback) data.cpCounted = false;
   return [F.patch(`orders/${o.id}`, { ...cols, data: JSON.stringify(data), updated_at: now(), version: (o._v || 0) + 1 }, o._ut),
     ...(back ? [F.inc(`users/${o.driverId}`, { cf_total: -o.cfAmount }), F.inc(`cf_cycles/${o.driverId}_${o.cfNo || 0}`, { sum: -o.cfAmount }, { uid: o.driverId, no: o.cfNo || 0 })] : []),
-    ...(dback ? [F.inc(`users/${o.driverId}`, { dc_gross: -o.dcAmount })] : [])];
+    ...(dback ? [F.inc(`users/${o.driverId}`, { dc_gross: -o.dcAmount, dc_orders: -1 })] : []),
+    ...(cpback ? [F.inc(`users/${o.customerId}`, { cp_orders: -1 })] : [])];
 }
 
 const AFTER_PAYMENT = ['paid', 'heading_pickup', 'picked_up', 'in_transit', 'delivered', 'completed', 'disputed', 'resolved'];

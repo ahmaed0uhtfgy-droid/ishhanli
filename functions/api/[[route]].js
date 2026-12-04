@@ -1,10 +1,10 @@
 // كل المنطق الحساس (الصلاحيات، السعر، Escrow، العمولة، المحفظة، النزاعات) بيتنفذ هنا على السيرفر (Cloudflare Pages Functions).
 // البيانات في Firestore، والمتصفح مالوش وصول مباشر ليها: كل قراءة وكتابة بتعدّي من هنا وبتتفلتر حسب دور المستخدم.
 import { HttpError, verifyIdToken, newId } from '../_lib/core.js';
-import { F, STAMP_KINDS, STAMP_PATH, now, rateLimit, rateTake, walletCredit, walletTx, userOut, fleetOut, withdrawalOut, txOut, disputeOut, loadOrder, hydrateOrder, orderUpdate, orderOut, auditLog } from '../_lib/db.js';
+import { F, STAMP_KINDS, STAMP_PATH, now, rateLimit, rateTake, rateTakeMem, walletCredit, walletTx, userOut, fleetOut, withdrawalOut, txOut, disputeOut, loadOrder, hydrateOrder, orderUpdate, orderOut, auditLog } from '../_lib/db.js';
 import { randomBase32, totpMatch, otpauthURL } from '../_lib/totp.js';
 import { loadSettings, clearSettingsCache, sanitizeSettings, distanceKm, calcPrice, calcPassengerPrice, effectiveCommissionPct, canServe, cancelSplit, couponDiscount, haversineM, split, dueOf, lateKinds, guardOf, codPeriodOf, codPeriodBounds, codSplit, codStatements, codBlocked } from '../_lib/logic.js';
-import { cfOn, cfBlocked, cfDue, dcDue, dcBlocked, dcPayable, dcFeesOn, kmFeeOf, vehicleOfSize, fineCredit } from '../_lib/logic.js';
+import { cpOn, cpBlocked, cfOn, cfBlocked, cfDue, dcDue, dcBlocked, dcPayable, dcFeesOn, dcFixedFee, kmFeeOf, vehicleOfSize, fineCredit } from '../_lib/logic.js';
 import { saveFile, ownFiles, readFile } from '../_lib/files.js';
 import { notify, dispatchNewOrder, notifyOpenNearby, adminIds, orderNo, pushEnabled, renderMsg } from '../_lib/push.js';
 import { isDay, cairoDayRange, cairoDayOf } from '../_lib/day.js';
@@ -83,16 +83,16 @@ const codGate = async (env, uid, s, o) => {
 };
 // ----- نظام الدفع المباشر + عمولة المنصة (dc) -----
 /** السواق اللي إجمالي مكسبه غير المسدَّد وصل للحد (أو عدّاه) ما ياخدش طلبات جديدة لحد ما يسدّد. الطلبات الشغّالة بتكمّل عادي. النظام مقفول أو النسبة 0 = مفيش توقيف. */
-const dcGate = async (env, uid, s) => {
+const dcGate = async (env, uid, s, row) => {
   if (!dcFeesOn(s)) return; // مفيش رسوم (نسبة أو كيلومتر) = مفيش توقيف
-  if (dcBlocked((await F.get(env, `users/${uid}`))?.dc_gross || 0, s)) throw new HttpError(403, 'dc_blocked');
+  { const dr = row !== undefined ? row : await F.get(env, `users/${uid}`); if (dcBlocked(dr?.dc_gross || 0, s, dr?.dc_orders || 0)) throw new HttpError(403, 'dc_blocked'); }
 };
 // ----- رسوم شركات الشحن (cf): عدّادين — إجمالي ما جمّعته الشركة (cf_total، ما بيتصفّرش) وعدّاد الدورة (cf_cycles/<uid>_<رقم الدورة>، بيتصفّر بالسداد) -----
 const cfIsCo = (ur) => ur?.account_type === 'company';
 const cfSum = async (env, uid, ur) => (await F.get(env, `cf_cycles/${uid}_${ur?.cf_no || 0}`))?.sum || 0;
 /** شركة وصل عدّاد دورتها للحد = ما تقبلش طلبات جديدة (الطلبات الشغّالة تكمّل). الحد بيتفحص قبل القبول مش بعده. */
 const cfBlockedNow = async (env, uid, ur, s) => cfOn(s) && cfIsCo(ur) && cfBlocked(await cfSum(env, uid, ur), s);
-const cfGate = async (env, uid, s) => { if (!cfOn(s)) return; if (await cfBlockedNow(env, uid, await F.get(env, `users/${uid}`), s)) throw new HttpError(403, 'cf_blocked'); };
+const cfGate = async (env, uid, s, row) => { if (!cfOn(s)) return; if (await cfBlockedNow(env, uid, row !== undefined ? row : await F.get(env, `users/${uid}`), s)) throw new HttpError(403, 'cf_blocked'); };
 /** لقطة العدّ وقت قبول الطلب: بتتخزّن في الطلب (cfAmount/cfNo) عشان الإلغاء يرجّع بالظبط من نفس الدورة. crossed = القبول ده هو اللي وصّل العدّاد للحد (بنبعت تنبيه) */
 const cfCount = async (env, s, ur, uid, amount) => {
   const a = Math.max(0, Math.round(Number(amount) || 0));
@@ -105,8 +105,8 @@ const cfNotifyCrossed = (c, s, uid, cf) => cf.crossed && bg(c, notify(c.env, [ui
 const dcCount = (s, ur, uid, o, amount) => {
   const a = Math.max(0, Math.round(Number(amount) || 0));
   if (o.direct !== true || !dcFeesOn(s) || !a) return { patch: {}, ops: [], crossed: false };
-  const before = Number(ur?.dc_gross) || 0;
-  return { patch: { dcAmount: a }, ops: [F.inc(`users/${uid}`, { dc_gross: a })], crossed: !dcBlocked(before, s) && dcBlocked(before + a, s), due: dcPayable(before + a, s.dcPct, ur?.dc_credit, ur?.dc_fines_held, ur?.dc_kmfee).amount };
+  const before = Number(ur?.dc_gross) || 0, ob = Math.max(0, Number(ur?.dc_orders) || 0);
+  return { patch: { dcAmount: a }, ops: [F.inc(`users/${uid}`, { dc_gross: a, dc_orders: 1 })], crossed: !dcBlocked(before, s, ob) && dcBlocked(before + a, s, ob + 1), due: dcPayable(before + a, s.dcPct, ur?.dc_credit, ur?.dc_fines_held, ur?.dc_kmfee).amount };
 };
 /** كتابة slot السواق (patch على مستند السواق بشرط updateTime) لازم تفضل كتابة واحدة لنفس المستند: زيادة dc_gross بتتدمج جواها (كتابة تانية قبلها كانت هتبوّظ الشرط). من غير slot (شركة) بتتكتب لوحدها. */
 const dcSlot = (slot, dc) => (slot && dc.ops.length ? [{ ...slot, incs: { ...(slot.incs || {}), ...dc.ops[0].incs } }] : [...(slot ? [slot] : []), ...dc.ops]);
@@ -129,11 +129,13 @@ const radiusGate = async (c, s, o) => {
   const me = await driverLoc(c);
   if (me && o.pickup && haversineM(me, o.pickup) > s.jobsRadiusKm * 1000) throw new HttpError(403, 'out_of_range');
 };
-const s0Block = (s, row) => dcBlocked(row?.dc_gross || 0, s);
+const s0Block = (s, row) => dcBlocked(row?.dc_gross || 0, s, row?.dc_orders || 0);
 const dcRefKey = (method, ref) => sha256hex(`${method}:${String(ref).toLowerCase().replace(/\s+/g, '')}`); // نفس رقم المرجع ما يتستخدمش مرتين (منع تكرار إثبات التحويل)
+const cpPayOut = (p) => ({ id: p.id, customerId: p.customer_id, name: p.customer_name, orders: p.orders || 0, amount: p.amount, method: p.method, reference: p.reference, proof: p.proof, status: p.status, note: p.note, createdAt: p.created_at, decidedAt: p.decided_at });
 const dcPayOut = (r) => ({ id: r.id, driverId: r.driver_id, name: r.driver_name, gross: r.gross, pct: r.pct, amount: r.amount, commission: r.commission ?? r.amount, km: r.km || 0, kmFee: r.km_fee || 0, creditUsed: r.credit_used || 0, finesHeld: r.fines_held || 0, method: r.method, reference: r.reference, proof: r.proof, status: r.status, note: r.note, createdAt: r.created_at, decidedAt: r.decided_at });
 const offerId = (v) => { const s = String(v ?? ''); const m = /^([A-Za-z0-9]{10,40})_([A-Za-z0-9_-]{4,128})$/.exec(s); if (!m) throw new HttpError(400, 'bad_id'); return { key: s, orderId: m[1], uid: m[2] }; };
 const byDesc = (f) => (a, b) => (b[f] ?? 0) - (a[f] ?? 0);
+const RL_MEM = new Set(['inbox/count', 'chat/list', 'orders/get', 'orders/location', 'driver/presence']); // استطلاع/تتبّع: حدّ في الذاكرة بدل كتابة rl في Firestore مع كل استدعاء
 const RL_SKIP = new Set(['sync', 'me', 'settings', 'health']); // مسارات كتير ومتكررة (Polling) — ما تتحسبش في الحدّ المركزي
 // توكن جلسة 2FA (حروف وأرقام فقط، 40 حرف = newId()+newId()): أي شكل تاني يتجاهل — بدونه الهيدر كان بيدخل في مسار Firestore (../ بيغيّر المستند)
 const tfaToken = (v) => { const t = String(v ?? '').trim(); return /^[A-Za-z0-9]{20,64}$/.test(t) ? t : ''; };
@@ -149,6 +151,8 @@ async function need(c, roles, opts = {}) {
   if (!roles.includes(r.role) && !asCustomer) throw new HttpError(403, 'forbidden');
   if (r.status !== 'active' && r.role !== 'admin') throw new HttpError(403, 'account_not_active'); // الأدمن مستثنى زي viewer() — الدور بيحمي المسارات
   // التحقق بخطوتين للأدمن: لو مفعّل، لازم جلسة 2FA سارية (ما عدا شاشات الإعداد نفسها، واستخدامه كعميل)
+  // REQUIRE_ADMIN_2FA=1 (متغيّر Cloudflare): الأدمن من غير تحقق بخطوتين مايقدرش يستخدم لوحة الإدارة لحد ما يفعّله (مسارات إعداد الـ2FA نفسها مستثناة)
+  if (!opts.skip2fa && !asCustomer && r.role === 'admin' && !r.totp_enabled && c.env.REQUIRE_ADMIN_2FA === '1') throw new HttpError(403, 'totp_setup_required');
   if (!opts.skip2fa && !asCustomer && r.role === 'admin' && r.totp_enabled) {
     const tk = tfaToken(c.request?.headers?.get('x-2fa'));
     const s = tk ? await F.get(c.env, `admin_2fa/${tk}`) : null;
@@ -207,7 +211,7 @@ async function releaseStmts(env, o, s, by, note) {
 // وبتبقى مبلغ مطلوب تحويله للمنصة (dc_fines_held) بعد نسبة المحصِّل (fineCollectorPct).
 async function directDoneStmts(env, o, s, patch, log) {
   const gross = collectedOf(o), t = now(), km = Math.max(0, Math.round((Number(o.distanceKm) || 0) * 10) / 10), vk = o.vehiclePick || vehicleOfSize(s, o.size);
-  const kmFee = kmFeeOf(s, km, vk), rec = dcFeesOn(s) && (gross > 0 || kmFee > 0); // بنسجّل في الدفتر لو فيه رسوم (نسبة أو كيلومترات)
+  const kmFee = kmFeeOf(s, km, vk) + dcFixedFee(s), rec = dcFeesOn(s) && (gross > 0 || kmFee > 0); // بنسجّل في الدفتر لو فيه رسوم (نسبة أو كيلومترات)
   const accrued = Math.max(0, Number(o.dcAmount) || 0), dcDelta = (rec ? gross : 0) - accrued; // المكسب اتسجّل على السواق وقت القبول (dcAmount): بنضيف الفرق بس (لو السعر اتغيّر بعد القبول)، فمايتحسبش مرتين
   let take = 0, claims = [];
   if ((o.fineDue || 0) > 0) {
@@ -235,7 +239,7 @@ async function dcNotifyLimit(env, o, s) {
   try {
     if (!dcFeesOn(s) || !o.driverId) return;
     const r = await F.get(env, `users/${o.driverId}`), now_ = r?.dc_gross || 0, prev = now_ - (collectedOf(o) - Math.max(0, Number(o.dcAmount) || 0)); // اللي اتسجّل وقت القبول اتبلّغ عنه وقتها
-    if (dcBlocked(now_, s) && !dcBlocked(prev, s)) await notify(env, [o.driverId], 'dc_limit_reached', { limit: s.dcLimit, due: dcPayable(now_, s.dcPct, r.dc_credit, r.dc_fines_held, r.dc_kmfee).amount }, { url: '/#/driver/fees' });
+    if (dcBlocked(now_, s, r.dc_orders || 0) && !dcBlocked(prev, s, r.dc_orders || 0)) await notify(env, [o.driverId], 'dc_limit_reached', { limit: s.dcLimit, due: dcPayable(now_, s.dcPct, r.dc_credit, r.dc_fines_held, r.dc_kmfee).amount }, { url: '/#/driver/fees' });
   } catch { /* الإشعار مش لازم يوقّف إكمال الطلب */ }
 }
 
@@ -246,8 +250,8 @@ const ACTIVE_JOB = ['accepted', 'payment_review', 'paid', 'heading_pickup', 'pic
 const activeJobsOf = async (env, uid) => (await Promise.all(ACTIVE_JOB.map((st) => F.query(env, 'orders', { eq: { driver_id: uid, status: st }, limit: 50 })))).flat();
 /** السواق الفرد: أقصى عدد طلبات شغّالة في نفس الوقت (الافتراضي 1). الشركات بتتحدد بسواق الأسطول في orders/handler.
  *  بيرجّع كتابة على مستند السواق بشرط النسخة: قبولين متوازيين بيفشل التاني (409) بدل ما الاتنين يعدّوا. */
-async function driverSlot(env, uid, s, exceptOrderId) {
-  const row = await F.get(env, `users/${uid}`);
+async function driverSlot(env, uid, s, exceptOrderId, rowIn) {
+  const row = rowIn !== undefined ? rowIn : await F.get(env, `users/${uid}`); // rowIn: صف السواق لو اتقرا في نفس الطلب
   if (!row) throw new HttpError(409, 'driver_unavailable');
   if (row.account_type === 'company') return null;
   const mine = (await activeJobsOf(env, uid)).filter((r) => r.id !== exceptOrderId);
@@ -749,6 +753,8 @@ const ROUTES = {
     const u = await need(c, ['customer']);
     const s = await loadSettings(c.env), b = c.body;
     if (u.role === 'customer' && !u.phone) throw new HttpError(400, 'phone_required'); // رقم التواصل إجباري (السواق محتاج يوصل للعميل)
+    const cpCount = u.role === 'customer' && cpOn(s); // باقة العميل: وصل لحد الطلبات = متوقف لحد ما يسدّد
+    if (cpCount && cpBlocked(u.cpOrders, s)) throw new HttpError(403, 'cp_blocked');
     const key = typeof b.key === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(b.key) ? b.key : null, keyedId = key ? await idemId(c.uid, key) : null;
     if (keyedId) { const dup = await dupOrder(c.env, keyedId, c.uid); if (dup) return dup; } // نفس الطلب اتبعت قبل كده: نرجّع نتيجته من غير ما نعمل طلب تاني
     const mine = await F.query(c.env, 'orders', { eq: { customer_id: c.uid }, limit: 100 });
@@ -806,11 +812,12 @@ const ROUTES = {
     const data = {
       customerName: u.name, customerPhone: u.phone, ...spec,
       description: trip ? str(b.description ?? '', 0, 500) : str(b.description ?? '', 10, 1000), landmark: str(String(b.landmark ?? '').slice(0, 120), 0, 120), photos, pickup, dropoff, distanceKm: d.km, distanceSource: d.source,
-      graceMin, deliveryAt, guard, priceOriginal: price, couponCode: code || null, discount, amountDue, instant: prepay ? true : b.instant !== false, payMode: direct ? 'direct' : prepay ? 'before' : 'after', direct, ...(direct && fineDue > 0 ? { fineDue } : {}), commissionPct: s.commissionPct, log: [{ ...L(first, c.uid), at: t }],
+      graceMin, deliveryAt, guard, priceOriginal: price, couponCode: code || null, discount, amountDue, instant: prepay ? true : b.instant !== false, payMode: direct ? 'direct' : prepay ? 'before' : 'after', direct, ...(direct && fineDue > 0 ? { fineDue } : {}), commissionPct: s.commissionPct, ...(cpCount ? { cpCounted: true } : {}), log: [{ ...L(first, c.uid), at: t }],
     };
     try { await F.run(c.env, [
       F.create(`orders/${id}`, { id, customer_id: c.uid, driver_id: null, status: first, escrow_status: 'none', price, commission: null, driver_net: null, customer_refund: null, scheduled_at: when.getTime(), created_at: t, updated_at: t, version: 1, data: JSON.stringify(data) }),
       F.inc(`daily/${dayKey(t)}`, { n: 1 }, { day: dayKey(t) }), // عدّاد يومي للإحصائيات (من غير ما نقرا كل الطلبات)
+      ...(cpCount ? [F.inc(`users/${c.uid}`, { cp_orders: 1 })] : []), // باقة العميل: الطلب بيتحسب في نفس الـcommit (والإلغاء بيشيله)
       ...(code ? [ // استهلاك الكوبون (إجمالي + لكل مستخدم) في نفس الـ commit بتاع الطلب
         // شروط ذرّية: لو اتغيّر عدّاد الكوبون/استخدام المستخدم من وقت ما قرينا (طلب متوازي) الـ commit بيفشل بدل ما الحد يتخطّى
         F.inc(`coupons/${code}`, { used_count: 1 }, { updated_at: t }, cp.coupon.max_uses > 0 ? cp.coupon._ut : undefined),
@@ -832,15 +839,19 @@ const ROUTES = {
     if (o.instant === false) throw new HttpError(409, 'offers_only'); // العميل اختار يستقبل عروض أسعار بدل القبول الفوري
     if (o.service === 'passengers' && !canServe(u.vehicleType, o)) throw new HttpError(403, 'vehicle_mismatch'); // ركاب: لازم عربية ركاب مناسبة (أمان)
     if (o.service !== 'passengers' && c.body.agree !== true) throw new HttpError(400, 'must_agree'); // السواق لازم يوافق صراحةً على وصف الشحنة وصورها
-    await codGate(c.env, c.uid, await loadSettings(c.env), o); // سواق متأخر في سداد الدفع عند الاستلام = متوقف
-    await dcGate(c.env, c.uid, await loadSettings(c.env)); // وصل لحد المكسب غير المسدَّد = متوقف لحد ما يسدّد عمولة المنصة
-    await cfGate(c.env, c.uid, await loadSettings(c.env)); // شركة وصلت لحد رسوم الشركات = متوقفة لحد ما تسدّد
-    await radiusGate(c, await loadSettings(c.env), o); // الطلب لازم يكون في نطاق السواق
-    const slot = await driverSlot(c.env, c.uid, await loadSettings(c.env), o.id);
+    const sCf = await loadSettings(c.env), me = await F.get(c.env, `users/${c.uid}`); // صف السواق بيتقرا مرة واحدة ويتمرّر للفحوصات (كان بيتقرا 5 مرات ورا بعض)
+    await codGate(c.env, c.uid, sCf, o); // سواق متأخر في سداد الدفع عند الاستلام = متوقف
+    await dcGate(c.env, c.uid, sCf, me); // وصل لحد المكسب غير المسدَّد = متوقف لحد ما يسدّد عمولة المنصة
+    await cfGate(c.env, c.uid, sCf, me); // شركة وصلت لحد رسوم الشركات = متوقفة لحد ما تسدّد
+    await radiusGate(c, sCf, o); // الطلب لازم يكون في نطاق السواق
+    const slot = await driverSlot(c.env, c.uid, sCf, o.id, me);
     const direct = o.direct === true, prepaid = o.escrowStatus === 'held'; // مدفوع مقدماً أو دفع مباشر: السواق يبدأ فوراً (الحالة paid)
-    const fineNow = direct && fineOn(await loadSettings(c.env)) ? await curFine(c.env, o.customerId) : null; // غرامة العميل وقت القبول (اللقطة اللي هتتحصّل)
-    const pend = (await F.query(c.env, 'offers', { eq: { order_id: o.id }, limit: 100 })).filter((f) => f.status === 'pending');
-    const sCf = await loadSettings(c.env), me = await F.get(c.env, `users/${c.uid}`), cf = await cfCount(c.env, sCf, me, c.uid, o.price), dc = dcCount(sCf, me, c.uid, o, collectedOf(o));
+    const [fineNow, pendAll, cf] = await Promise.all([ // قراءات مستقلة: بالتوازي بدل ورا بعض
+      direct && fineOn(sCf) ? curFine(c.env, o.customerId) : null, // غرامة العميل وقت القبول (اللقطة اللي هتتحصّل)
+      F.query(c.env, 'offers', { eq: { order_id: o.id }, limit: 100 }),
+      cfCount(c.env, sCf, me, c.uid, o.price),
+    ]);
+    const pend = pendAll.filter((f) => f.status === 'pending'), dc = dcCount(sCf, me, c.uid, o, collectedOf(o));
     await F.run(c.env, [
       ...cf.ops,
       ...orderUpdate(c.env, o, { ...cf.patch, ...dc.patch, status: prepaid || direct ? 'paid' : 'accepted', ...(fineNow !== null ? { fineDue: fineNow } : {}), driverId: c.uid, driverName: u.name, driverPhone: u.phone, driverVehicle: u.vehicleType, driverVehiclePhoto: u.vehiclePhotoRef || null, acceptedAt: now(), ...(o.service !== 'passengers' ? { driverAgreedAt: now(), manifestHash: await manifestHash(o) } : {}) }, L(prepaid || direct ? 'paid' : 'accepted', c.uid, prepaid ? { note: 'accepted_prepaid' } : direct ? { note: 'accepted_direct' } : {})),
@@ -1522,7 +1533,7 @@ const ROUTES = {
     const u = await F.get(c.env, `users/${c.uid}`);
     const tk = tfaToken(c.request?.headers?.get('x-2fa'));
     const s = tk ? await F.get(c.env, `admin_2fa/${tk}`) : null;
-    return { enabled: !!u?.totp_enabled, verified: !!(s && s.uid === c.uid && Number(s.exp || 0) > now()) };
+    return { enabled: !!u?.totp_enabled, required: c.env.REQUIRE_ADMIN_2FA === '1', verified: !!(s && s.uid === c.uid && Number(s.exp || 0) > now()) };
   },
   async 'admin/2fa/setup'(c) {
     // لو الـ2FA مفعّل بالفعل لازم جلسة 2FA سارية قبل ما يتغيّر السر — وإلا أي حد معاه الباسورد بس يقدر يعطّل الحماية
@@ -2188,7 +2199,7 @@ const ROUTES = {
     const gross = Math.max(0, r?.dc_gross || 0), carry = Math.max(0, -(r?.dc_gross || 0)), list = pays.sort(byDesc('created_at')), pb = dcPayable(gross, s.dcPct, r?.dc_credit, r?.dc_fines_held, r?.dc_kmfee);
     const pending = list.find((x) => x.status === 'pending') || null;
     return {
-      enabled: s.dcEnabled, pct: s.dcPct, limit: s.dcLimit, perKm: s.dcPerKm, km: r?.dc_km || 0, kmFee: r?.dc_kmfee || 0, kmTotal: r?.km_total || 0, gross, carry, due: pb.amount, commission: pb.commission, credit: r?.dc_credit || 0, creditUsed: pb.creditUsed, finesHeld: pb.fines, blocked: dcBlocked(gross, s),
+      enabled: s.dcEnabled, pct: s.dcPct, limit: s.dcLimit, limitOrders: s.dcLimitOrders, perOrder: s.dcPerOrder, orders: Math.max(0, r?.dc_orders || 0), perKm: s.dcPerKm, km: r?.dc_km || 0, kmFee: r?.dc_kmfee || 0, kmTotal: r?.km_total || 0, gross, carry, due: pb.amount, commission: pb.commission, credit: r?.dc_credit || 0, creditUsed: pb.creditUsed, finesHeld: pb.fines, blocked: dcBlocked(gross, s, r?.dc_orders || 0),
       pay: { instapay: s.instapay, wallet: s.dcPay }, pending: pending && dcPayOut(pending),
       history: list.filter((x) => x.status !== 'pending').slice(0, 10).map(dcPayOut),
       entries: entries.map((e) => ({ orderId: e.order_id, gross: e.gross, at: e.at })),
@@ -2198,15 +2209,15 @@ const ROUTES = {
     const u = await need(c, ['driver']);
     const s = await loadSettings(c.env);
     if (!s.dcEnabled) throw new HttpError(403, 'dc_off');
-    const r = await F.get(c.env, `users/${c.uid}`), gross = Math.max(0, r?.dc_gross || 0), pb = dcPayable(gross, s.dcPct, r?.dc_credit, r?.dc_fines_held, r?.dc_kmfee), amount = pb.amount;
+    const r = await F.get(c.env, `users/${c.uid}`), ords = Math.max(0, r?.dc_orders || 0), gross = Math.max(0, r?.dc_gross || 0), pb = dcPayable(gross, s.dcPct, r?.dc_credit, r?.dc_fines_held, r?.dc_kmfee), amount = pb.amount;
     if (amount <= 0) {
       if (gross <= 0 && !(r?.dc_kmfee > 0) && !(r?.dc_fines_held > 0)) throw new HttpError(409, 'nothing_due');
       // العمولة كلها اتغطّت برصيد التعويض: بتتسوّى فوراً من غير تحويل (والحساب يرجع يقبل طلبات)
       const idc = newId(), tc = now();
       try {
         await F.run(c.env, [
-          F.patch(`users/${c.uid}`, { dc_gross: (r.dc_gross || 0) - gross, dc_km: 0, dc_kmfee: 0, dc_credit: Math.max(0, (r.dc_credit || 0) - pb.creditUsed), updated_at: tc }, r._ut),
-          F.create(`dc_pay/${idc}`, { id: idc, driver_id: c.uid, driver_name: u.companyName || u.name, gross, km: r.dc_km || 0, km_fee: r.dc_kmfee || 0, pct: s.dcPct, amount: 0, commission: pb.commission, credit_used: pb.creditUsed, fines_held: 0, method: 'credit', reference: 'credit', ref_key: null, proof: null, status: 'paid', note: 'covered_by_credit', created_at: tc, decided_at: tc, decided_by: 'system' }),
+          F.patch(`users/${c.uid}`, { dc_gross: (r.dc_gross || 0) - gross, dc_orders: Math.max(0, (r.dc_orders || 0) - ords), dc_km: 0, dc_kmfee: 0, dc_credit: Math.max(0, (r.dc_credit || 0) - pb.creditUsed), updated_at: tc }, r._ut),
+          F.create(`dc_pay/${idc}`, { id: idc, driver_id: c.uid, driver_name: u.companyName || u.name, gross, orders: ords, km: r.dc_km || 0, km_fee: r.dc_kmfee || 0, pct: s.dcPct, amount: 0, commission: pb.commission, credit_used: pb.creditUsed, fines_held: 0, method: 'credit', reference: 'credit', ref_key: null, proof: null, status: 'paid', note: 'covered_by_credit', created_at: tc, decided_at: tc, decided_by: 'system' }),
         ]);
       } catch (e) { throw e.code === 'conflict' ? new HttpError(409, 'dc_conflict') : e; }
       return { ok: true, covered: true, amount: 0 };
@@ -2222,13 +2233,92 @@ const ROUTES = {
       await F.run(c.env, [
         F.guard(r, `users/${c.uid}`), // لو طلب خلص في نفس اللحظة والإجمالي اتغيّر: العملية تفشل ويعيد السواق (المبلغ يفضل مطابق للي اتحسب)
         F.create(`dc_ref/${refKey}`, { pay_id: id, uid: c.uid, at: t }), // رقم المرجع مرة واحدة بس
-        F.create(`dc_pay/${id}`, { id, driver_id: c.uid, driver_name: u.companyName || u.name, gross, km: r?.dc_km || 0, km_fee: r?.dc_kmfee || 0, pct: s.dcPct, amount, commission: pb.commission, credit_used: pb.creditUsed, fines_held: pb.fines, method, reference, ref_key: refKey, proof, status: 'pending', note: null, created_at: t, decided_at: null, decided_by: null }),
+        F.create(`dc_pay/${id}`, { id, driver_id: c.uid, driver_name: u.companyName || u.name, gross, orders: ords, km: r?.dc_km || 0, km_fee: r?.dc_kmfee || 0, pct: s.dcPct, amount, commission: pb.commission, credit_used: pb.creditUsed, fines_held: pb.fines, method, reference, ref_key: refKey, proof, status: 'pending', note: null, created_at: t, decided_at: null, decided_by: null }),
       ]);
     } catch (e) { throw e.code === 'conflict' ? new HttpError(409, 'dc_conflict') : e; }
     toAdmins(c, 'dc_review', { name: u.companyName || u.name, amount }, '/#/admin/dc');
     return { ok: true, id, amount };
   },
 
+  // ===== باقة العميل: بعد cpOrders طلب يدفع cpFee (بإثبات تحويل زي سداد السواق). الأدمن بيأكّد أو يرفض أو يصفّر العدّاد =====
+  async 'cp/summary'(c) {
+    await need(c, ['customer']);
+    const s = await loadSettings(c.env);
+    const [r, pays] = await Promise.all([F.get(c.env, `users/${c.uid}`), F.query(c.env, 'cp_pay', { eq: { customer_id: c.uid }, limit: 100 })]);
+    const orders = Math.max(0, r?.cp_orders || 0), list = pays.sort(byDesc('created_at')), pending = list.find((x) => x.status === 'pending') || null;
+    return { enabled: cpOn(s), orders, limit: s.cpOrders, fee: s.cpFee, blocked: cpBlocked(orders, s), pay: { instapay: s.instapay, wallet: s.dcPay }, pending: pending && cpPayOut(pending), history: list.filter((x) => x.status !== 'pending').slice(0, 10).map(cpPayOut) };
+  },
+  async 'cp/pay'(c) {
+    const u = await need(c, ['customer']);
+    const s = await loadSettings(c.env);
+    if (!cpOn(s)) throw new HttpError(403, 'cp_off');
+    const r = await F.get(c.env, `users/${c.uid}`), ords = Math.max(0, r?.cp_orders || 0);
+    if (!cpBlocked(ords, s)) throw new HttpError(409, 'cp_not_due'); // بيدفع لما يوصل للحد بس
+    const method = c.body.method;
+    if (!['instapay', 'wallet'].includes(method)) throw new HttpError(400, 'bad_method');
+    const proof = fileRef(c.body.proofRef); await ownFiles(c.env, c.uid, [proof]);
+    const reference = str(c.body.reference, 4, 40);
+    await rateTake(c.env, 'cppay', c.uid, 3600e3, 6, 'too_many_requests');
+    if ((await F.query(c.env, 'cp_pay', { eq: { customer_id: c.uid }, limit: 100 })).some((x) => x.status === 'pending')) throw new HttpError(409, 'cp_pending'); // طلب سداد واحد معلّق في المرة
+    const id = newId(), refKey = await dcRefKey('cp-' + method, reference), t = now();
+    try {
+      await F.run(c.env, [
+        F.guard(r, `users/${c.uid}`), // لو العدّاد اتغيّر في نفس اللحظة (إلغاء طلب): العملية تفشل ويعيد العميل
+        F.create(`cp_ref/${refKey}`, { pay_id: id, uid: c.uid, at: t }), // رقم المرجع مرة واحدة بس
+        F.create(`cp_pay/${id}`, { id, customer_id: c.uid, customer_name: u.name, orders: ords, amount: s.cpFee, method, reference, ref_key: refKey, proof, status: 'pending', note: null, created_at: t, decided_at: null, decided_by: null }),
+      ]);
+    } catch (e) { throw e.code === 'conflict' ? new HttpError(409, 'cp_conflict') : e; }
+    toAdmins(c, 'cp_review', { name: u.name, amount: s.cpFee }, '/#/admin/plan');
+    return { ok: true, id, amount: s.cpFee };
+  },
+  async 'admin/cp/list'(c) {
+    await need(c, ['admin']);
+    const s = await loadSettings(c.env);
+    const [pending, recent, owing] = await Promise.all([
+      F.query(c.env, 'cp_pay', { eq: { status: 'pending' }, limit: 100 }),
+      F.query(c.env, 'cp_pay', { order: ['created_at', 'desc'], limit: 30 }),
+      F.query(c.env, 'users', { range: [['cp_orders', '>=', Math.max(1, Math.floor(s.cpOrders * 0.5))]], limit: 300 }), // العملاء القريبين من الحد أو عدّوه
+    ]);
+    const customers = owing.filter((u) => u.role === 'customer').map((u) => ({ id: u.uid, name: u.name, phone: u.phone, orders: Math.max(0, u.cp_orders || 0), blocked: cpBlocked(u.cp_orders, s) })).sort((a, b) => b.orders - a.orders);
+    return { enabled: cpOn(s), limit: s.cpOrders, fee: s.cpFee, customers, pending: pending.sort((a, b) => a.created_at - b.created_at).map(cpPayOut), recent: recent.filter((x) => x.status !== 'pending').map(cpPayOut) };
+  },
+  async 'admin/cp/confirm'(c) {
+    const admin = await need(c, ['admin']);
+    const p = await F.get(c.env, `cp_pay/${docId(c.body.id)}`);
+    if (!p) throw new HttpError(404, 'not_found');
+    if (p.status !== 'pending') throw new HttpError(409, 'bad_state');
+    const note = str(c.body.note ?? '', 0, 200), t = now();
+    if (c.body.action === 'confirm') {
+      const ur = await F.get(c.env, `users/${p.customer_id}`);
+      if (!ur) throw new HttpError(404, 'not_found');
+      await F.run(c.env, [
+        F.patch(`cp_pay/${p.id}`, { status: 'paid', note, decided_at: t, decided_by: admin.uid }, p._ut),
+        F.patch(`users/${p.customer_id}`, { cp_orders: Math.max(0, (ur.cp_orders || 0) - (p.orders || 0)), updated_at: t }, ur._ut), // بنخصم العدد اللي اتحسب وقت السداد بس (أي طلب بعده يفضل محسوب)
+        auditLog(admin, 'cp.confirm', { targetType: 'user', targetId: p.customer_id, note, meta: { payId: p.id, orders: p.orders, amount: p.amount } }),
+      ]);
+      bg(c, notify(c.env, [p.customer_id], 'cp_paid', { amount: p.amount }, { url: '/#/customer' }));
+      return { ok: true };
+    }
+    if (c.body.action === 'reject') {
+      if (note.length < 3) throw new HttpError(400, 'bad_input'); // سبب الرفض إجباري
+      await F.run(c.env, [
+        F.patch(`cp_pay/${p.id}`, { status: 'rejected', note, decided_at: t, decided_by: admin.uid }, p._ut),
+        F.del(`cp_ref/${p.ref_key}`), // رقم المرجع يتحرر عشان العميل يبعت التحويل الصحيح
+        auditLog(admin, 'cp.reject', { targetType: 'user', targetId: p.customer_id, note, meta: { payId: p.id, amount: p.amount } }),
+      ]);
+      bg(c, notify(c.env, [p.customer_id], 'cp_rejected', { amount: p.amount }, { url: '/#/customer/plan' }));
+      return { ok: true };
+    }
+    throw new HttpError(400, 'bad_action');
+  },
+  async 'admin/cp/reset'(c) { // الأدمن يصفّر عدّاد عميل (مجاملة/تصحيح) بسبب إجباري
+    const admin = await need(c, ['admin']);
+    const ur = await F.get(c.env, `users/${uidOf(c.body.uid)}`);
+    if (!ur || ur.role !== 'customer') throw new HttpError(404, 'not_found');
+    const note = str(c.body.note, 3, 200), t = now();
+    await F.run(c.env, [F.patch(`users/${ur.uid}`, { cp_orders: 0, updated_at: t }, ur._ut), auditLog(admin, 'cp.reset', { targetType: 'user', targetId: ur.uid, note, meta: { was: ur.cp_orders || 0 } })]);
+    return { ok: true };
+  },
   async 'admin/dc/list'(c) {
     await need(c, ['admin']);
     const s = await loadSettings(c.env);
@@ -2237,7 +2327,7 @@ const ROUTES = {
       F.query(c.env, 'dc_pay', { order: ['created_at', 'desc'], limit: 30 }),
       F.query(c.env, 'users', { range: [['dc_gross', '>', 0]], limit: 300 }),
     ]);
-    const drivers = owing.filter((u) => u.role === 'driver').map((u) => ({ id: u.uid, name: u.company_name || u.name, phone: u.phone, gross: u.dc_gross || 0, due: dcPayable(u.dc_gross, s.dcPct, u.dc_credit, u.dc_fines_held, u.dc_kmfee).amount, km: u.dc_km || 0, kmFee: u.dc_kmfee || 0, kmTotal: u.km_total || 0, credit: u.dc_credit || 0, finesHeld: u.dc_fines_held || 0, blocked: dcBlocked(u.dc_gross, s) })).sort((a, b) => b.gross - a.gross);
+    const drivers = owing.filter((u) => u.role === 'driver').map((u) => ({ id: u.uid, name: u.company_name || u.name, phone: u.phone, gross: u.dc_gross || 0, orders: Math.max(0, u.dc_orders || 0), due: dcPayable(u.dc_gross, s.dcPct, u.dc_credit, u.dc_fines_held, u.dc_kmfee).amount, km: u.dc_km || 0, kmFee: u.dc_kmfee || 0, kmTotal: u.km_total || 0, credit: u.dc_credit || 0, finesHeld: u.dc_fines_held || 0, blocked: dcBlocked(u.dc_gross, s) })).sort((a, b) => b.gross - a.gross);
     return { enabled: s.dcEnabled, pct: s.dcPct, limit: s.dcLimit, drivers, pending: pending.sort((a, b) => a.created_at - b.created_at).map(dcPayOut), recent: recent.filter((x) => x.status !== 'pending').map(dcPayOut) };
   },
   async 'admin/dc/confirm'(c) {
@@ -2252,7 +2342,7 @@ const ROUTES = {
       const left = (ur.dc_gross || 0) - p.gross; // بنخصم المبلغ اللي اتحسب وقت الطلب بالظبط (أي طلب اتقبل بعده يفضل محسوب). لو طلب مدفوع عمولته اتلغى قبل التأكيد/بعده الرصيد بيبقى سالب = رصيد للسواق بيتخصم من مكسبه الجاي (مابيضيعش)
       await F.run(c.env, [
         F.patch(`dc_pay/${p.id}`, { status: 'paid', note, decided_at: t, decided_by: admin.uid }, p._ut),
-        F.patch(`users/${p.driver_id}`, { dc_gross: left, dc_km: Math.max(0, Math.round(((ur.dc_km || 0) - (p.km || 0)) * 10) / 10), dc_kmfee: Math.max(0, (ur.dc_kmfee || 0) - (p.km_fee || 0)), dc_credit: Math.max(0, (ur.dc_credit || 0) - (p.credit_used || 0)), dc_fines_held: Math.max(0, (ur.dc_fines_held || 0) - (p.fines_held || 0)), dc_paid_total: (ur.dc_paid_total || 0) + p.amount, updated_at: t }, ur._ut),
+        F.patch(`users/${p.driver_id}`, { dc_gross: left, dc_orders: Math.max(0, (ur.dc_orders || 0) - (p.orders || 0)), dc_km: Math.max(0, Math.round(((ur.dc_km || 0) - (p.km || 0)) * 10) / 10), dc_kmfee: Math.max(0, (ur.dc_kmfee || 0) - (p.km_fee || 0)), dc_credit: Math.max(0, (ur.dc_credit || 0) - (p.credit_used || 0)), dc_fines_held: Math.max(0, (ur.dc_fines_held || 0) - (p.fines_held || 0)), dc_paid_total: (ur.dc_paid_total || 0) + p.amount, updated_at: t }, ur._ut),
         auditLog(admin, 'dc.confirm', { targetType: 'user', targetId: p.driver_id, note, meta: { payId: p.id, gross: p.gross, pct: p.pct, amount: p.amount, creditUsed: p.credit_used || 0, finesHeld: p.fines_held || 0, left } }),
       ]);
       bg(c, notify(c.env, [p.driver_id], 'dc_paid', { amount: p.amount }, { url: '/#/driver/dashboard' }));
@@ -2814,7 +2904,8 @@ export async function onRequest({ request, env, params, waitUntil }) {
     // حدّ مركزي لكل مستخدم على كل المسارات الحسّاسة (حماية موحّدة من الإساءة). مسارات الاستطلاع/القراءة مستثناة لتوفير الكوتا.
     if (env.API_RATE_DISABLED !== '1' && !isFileGet && !RL_SKIP.has(route)) {
       const max = Number(env.API_RATE_PER_MIN) > 0 ? Number(env.API_RATE_PER_MIN) : 240;
-      await rateTake(env, 'api', token.uid, 60000, max, 'too_many_requests');
+      if (RL_MEM.has(route)) rateTakeMem(token.uid, 60000, max, 'too_many_requests');
+      else await rateTake(env, 'api', token.uid, 60000, max, 'too_many_requests');
     }
     if (isFileGet) {
       const role = (await F.get(env, `users/${token.uid}`))?.role;

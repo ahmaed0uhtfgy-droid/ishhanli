@@ -9,13 +9,13 @@ const incsOf = (ws, path) => ws.filter((w) => w.path === path && w.incs).map((w)
 describe('orderUpdate: تراجع عمولة السواق (dc)', () => {
   it('إلغاء الطلب = يشيل dcAmount من dc_gross ويصفّر اللقطة', () => {
     const ws = orderUpdate({}, { ...base, dcAmount: 300 }, { status: 'cancelled' });
-    expect(incsOf(ws, 'users/drv1')).toEqual([{ dc_gross: -300 }]);
+    expect(incsOf(ws, 'users/drv1')).toEqual([{ dc_gross: -300, dc_orders: -1 }]);
     const data = JSON.parse(ws[0].data.data);
     expect(data.dcAmount).toBe(0); expect(data.dcRefunded).toBe(300);
   });
   it('خروج السواق من الطلب (driverId = null) = يشيل', () => {
     const ws = orderUpdate({}, { ...base, dcAmount: 120 }, { status: 'open', driverId: null });
-    expect(incsOf(ws, 'users/drv1')).toEqual([{ dc_gross: -120 }]);
+    expect(incsOf(ws, 'users/drv1')).toEqual([{ dc_gross: -120, dc_orders: -1 }]);
   });
   it('الإكمال أو أي تحديث عادي مابيشيلش', () => {
     for (const patch of [{ status: 'completed', dcAmount: 0 }, { status: 'heading_pickup' }, { status: 'resolved', resolution: 'refund' }]) {
@@ -35,7 +35,7 @@ describe('orderUpdate: تراجع عمولة السواق (dc)', () => {
     const ws = F.mergeIncs(orderUpdate({}, { ...base, dcAmount: 100, cfAmount: 100, cfNo: 2 }, { status: 'cancelled' }));
     const mine = ws.filter((w) => w.path === 'users/drv1');
     expect(mine).toHaveLength(1);
-    expect(mine[0].incs).toEqual({ cf_total: -100, dc_gross: -100 });
+    expect(mine[0].incs).toEqual({ cf_total: -100, dc_gross: -100, dc_orders: -1 });
   });
 });
 

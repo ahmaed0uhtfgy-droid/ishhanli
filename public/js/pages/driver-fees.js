@@ -5,13 +5,15 @@ import { html, render, skeleton, errMsg, fmtMoney, fmtNum, fmtDate, orderNo, toa
 import { uploadImage } from '../storage.js';
 import { state } from '../state.js';
 
-const pctOf = (d) => (d.limit > 0 ? Math.max(0, Math.min(100, Math.round((d.gross / d.limit) * 100))) : 0);
+const byAmt = (d) => (d.limit > 0 ? Math.max(0, Math.min(100, Math.round((d.gross / d.limit) * 100))) : 0);
+const byCnt = (d) => (d.limitOrders > 0 ? Math.max(0, Math.min(100, Math.round(((d.orders || 0) / d.limitOrders) * 100))) : 0);
+const pctOf = (d) => Math.max(byAmt(d), byCnt(d)); // الأقرب للحد (مبلغ أو عدد)
 
 /** بانر صغير للصفحات التانية: أحمر لو متوقف، أصفر لو قرّب (80%+) */
 export const dcBanner = (d) => {
   if (!d || !d.enabled) return '';
   if (d.blocked) return html`<div class="action bad"><b>${t('dc.blockedTitle')}</b><p>${t('fees.blockedShort', { due: fmtMoney(d.due) })}</p><a class="btn primary" href="#/driver/fees">${t('fees.payNow')}</a></div>`;
-  if (d.limit > 0 && pctOf(d) >= 80) return html`<div class="action info"><p>${t('fees.nearLimit', { left: fmtMoney(Math.max(0, d.limit - d.gross)) })} <a href="#/driver/fees">${t('fees.open')}</a></p></div>`;
+  if (pctOf(d) >= 80) return html`<div class="action info"><p>${byCnt(d) > byAmt(d) ? t('fees.nearLimitOrders', { left: Math.max(0, d.limitOrders - (d.orders || 0)) }) : t('fees.nearLimit', { left: fmtMoney(Math.max(0, d.limit - d.gross)) })} <a href="#/driver/fees">${t('fees.open')}</a></p></div>`;
   return '';
 };
 
@@ -66,10 +68,11 @@ export function renderDriverFees(view) {
       ${partnerSection(pl)}
       ${!d.enabled ? '' : html`${d.blocked ? html`<div class="action bad"><b>${t('dc.blockedTitle')}</b><p>${t('dc.blockedMsg')}</p></div>` : html`<div class="action good"><p>${t('fees.active')}</p></div>`}
       <section class="card stack">
-        <div class="grid-4"><div class="card kpi"><div class="muted small">${t('dc.gross')}</div><div class="kpi-v num">${fmtMoney(d.gross)}</div><div class="muted small">${t('dc.limit')}: ${fmtMoney(d.limit)}</div></div>
+        <div class="grid-4"><div class="card kpi"><div class="muted small">${t('dc.gross')}</div><div class="kpi-v num">${fmtMoney(d.gross)}</div><div class="muted small">${t('dc.limit')}: ${fmtMoney(d.limit)}</div>${d.limitOrders > 0 ? html`<div class="muted small">${t('dc.ordersLimit', { n: d.orders || 0, limit: d.limitOrders })}</div>` : ''}</div>
           <div class="card kpi"><div class="muted small">${t('fine.payable')}</div><div class="kpi-v num">${fmtMoney(d.due)}</div><div class="muted small">${d.pct}%</div></div></div>
         <div class="pbar ${d.blocked ? 'bad' : ''}" role="img" aria-label="${pctOf(d)}%"><i class="pbar-fill" data-w="${pctOf(d)}"></i></div>
         <p class="muted small">${t('dc.hint', { pct: d.pct, limit: fmtNum(d.limit, 0) })}</p>
+        ${d.perOrder > 0 ? html`<p class="muted small">${t('dc.perOrderHint', { fee: fmtMoney(d.perOrder) })}</p>` : ''}
       </section>
       <section class="card stack"><h3>${t('dc.payTitle')}</h3>
         ${d.pending ? html`<div class="action info"><p>${t('dc.pendingMsg', { amount: fmtMoney(d.pending.amount) })}</p></div>`

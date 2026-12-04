@@ -23,8 +23,8 @@ describe('تكلفة الجرس لجهاز ساكت (ساعة)', () => {
     const c = await run(() => ({ orders: 5, users: 2 }));
     expect(c.count).toBeLessThanOrEqual(21); expect(c.sync).toBeLessThanOrEqual(41); expect(c.list).toBe(1);
   });
-  it('عدّاد orders اتغيّر: inbox/count بيتنادى في الدورة اللي بعدها', async () => {
-    let n = 0; const c = await run(() => ({ orders: Math.floor(Date.now() / 600000) + (n++ * 0) }), 60);
-    expect(c.count).toBeGreaterThan(21);
+  it('عدّاد orders بيتغيّر كل دورة: inbox/count بيتنادى كل دورة (> 30 في الساعة)', async () => {
+    let n = 0; const c = await run(() => ({ orders: n++ }), 60);
+    expect(c.count).toBeGreaterThan(30);
   });
 });

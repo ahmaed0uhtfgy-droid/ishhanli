@@ -53,6 +53,7 @@ const renderDriverDash = lazy(() => import('./pages/driver-dash.js'), 'renderDri
 const renderLegal = lazy(() => import('./pages/legal.js'), 'renderLegal');
 const renderRules = lazy(() => import('./pages/rules.js'), 'renderRules');
 const renderDriverFees = lazy(() => import('./pages/driver-fees.js'), 'renderDriverFees');
+const renderCustomerPlan = lazy(() => import('./pages/customer-plan.js'), 'renderCustomerPlan');
 
 let view = $('#view');
 const landing = $('#landing'), topbar = $('#topbar');
@@ -88,6 +89,7 @@ function askTotp() {
 async function ensureAdmin2fa() {
   let s;
   try { s = await api('admin/2fa/status'); } catch { return true; } // لو فشلت الحالة نفسها نكمّل؛ الـAPI هيرفض لو التحقق مطلوب
+  if (s.required && !s.enabled) { toast(t('admin.2fa.required'), true); go('/account'); return false; } // الأدمن مطلوب منه يفعّل التحقق بخطوتين الأول (من صفحة الحساب)
   if (!s.enabled || s.verified) return true;
   return await askTotp();
 }
@@ -130,7 +132,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePops(
 
 function renderTopbar() {
   const p = state.profile, here = location.hash.split('?')[0] || '#/';
-  const roleLinks = !p ? [] : p.role === 'customer' ? [['/customer', 'nav.myOrders'], ['/customer/new', 'nav.newOrder']]
+  const roleLinks = !p ? [] : p.role === 'customer' ? [['/customer', 'nav.myOrders'], ['/customer/new', 'nav.newOrder'], ...(state.settings?.cpEnabled ? [['/customer/plan', 'nav.plan']] : [])]
     : p.role === 'driver' ? [['/driver', 'nav.available'], ['/driver/jobs', 'nav.jobs'], ...(state.settings?.dcEnabled === false ? [['/driver/wallet', 'nav.wallet']] : []), ...(state.settings?.dcEnabled === false ? [] : [['/driver/fees', 'nav.fees']]), ['/driver/dashboard', 'nav.dash']]
       : p.role === 'admin' ? [['/customer', 'nav.myOrders'], ['/customer/new', 'nav.newOrder'], ['/admin', 'nav.admin']] : [];
   const links = [...roleLinks, ...(p ? [] : [['/about', 'nav.about']])]; // «عن اشحنلي» للمسجّل جوه قايمة الحساب (الشريط أنضف)
@@ -308,7 +310,7 @@ function route() {
   if (a === 'account') cleanup = renderAccount(view);
   else if (a === 'order' && b) cleanup = renderOrder(view, b);
   else if (a === 'receipt' && b) cleanup = renderReceipt(view, b);
-  else if (a === 'customer' && (p.role === 'customer' || p.role === 'admin')) cleanup = b === 'new' ? renderNewOrder(view) : renderCustomerHome(view);
+  else if (a === 'customer' && (p.role === 'customer' || p.role === 'admin')) cleanup = b === 'new' ? renderNewOrder(view) : b === 'plan' && p.role === 'customer' ? renderCustomerPlan(view) : renderCustomerHome(view);
   else if (a === 'driver' && b === 'dashboard' && p.role === 'driver') cleanup = renderDriverDash(view);
     else if (a === 'driver' && b === 'fees' && p.role === 'driver') cleanup = renderDriverFees(view);
     else if (a === 'driver' && p.role === 'driver') cleanup = renderDriver(view, b || 'available');

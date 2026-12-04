@@ -16,7 +16,7 @@ const GROUPS = [
   { id: 'home', icon: 'home', tabs: ['overview', 'activity'] },
   { id: 'people', icon: 'users', tabs: ['customers', 'drivers', 'companies', 'joins', 'users'] },
   { id: 'ops', icon: 'box', tabs: ['orders', 'reports', 'disputes', 'refunds', 'payments', 'withdrawals', 'cod'] },
-  { id: 'money', icon: 'coins', tabs: ['finance', 'dc', 'cf', 'partners', 'fines', 'coupons', 'referrals'] },
+  { id: 'money', icon: 'coins', tabs: ['finance', 'dc', 'plan', 'cf', 'partners', 'fines', 'coupons', 'referrals'] },
   { id: 'system', icon: 'gear', tabs: ['settings', 'blog', 'blacklist', 'audit', 'monitoring'] },
 ];
 const TAB_BADGE = { joins: 'users', payments: 'payments', withdrawals: 'withdrawals', disputes: 'disputes', refunds: 'refunds', reports: 'reports' }; // التبويب ← مفتاح الشارة
@@ -63,7 +63,7 @@ export function renderAdmin(el, tab) {
   // شارات الأعداد المعلّقة (استعلامات خفيفة على index الحالة) — كل 20 ثانية
   const badges = gpoll(['orders', 'users', 'withdrawals', 'disputes', 'refunds', 'reports'], () => api('admin/badges'), 20000, ({ badges: b }) => { lastBadges = b; badgesReady = true; applyBadges(el); }, { dedupe: true });
   const body = $('#body', el);
-  const stop = { overview, activity, finance, payments, users, customers, drivers, companies, joins, orders, withdrawals, disputes, refunds, reports, coupons, referrals, cod, dc, cf, partners, fines, settings, blog, blacklist, audit, monitoring }[tab](body, badges);
+  const stop = { overview, activity, finance, payments, users, customers, drivers, companies, joins, orders, withdrawals, disputes, refunds, reports, coupons, referrals, cod, dc, plan, cf, partners, fines, settings, blog, blacklist, audit, monitoring }[tab](body, badges);
   return () => { badges(); stop?.(); };
 }
 
@@ -566,6 +566,47 @@ function dc(body) {
   return () => { dead = true; body.removeEventListener('click', onClick); };
 }
 
+// =====================================================================  باقة العميل: مراجعة تحويلات العملاء + العملاء القريبين من الحد + تصفير عدّاد يدوي
+function plan(body) {
+  let dead = false;
+  async function load() {
+    let d; try { d = await api('admin/cp/list', {}); } catch (e) { if (!dead) loadFail(body, e); return; }
+    if (dead) return; loadedOk(body);
+    render(body, html`<div class="card stack"><h3>${t('admin.plan.title')}</h3>
+      ${d.enabled ? '' : html`<div class="action info">${t('admin.plan.off')}</div>`}
+      <p class="muted small">${t('admin.plan.rate', { limit: fmtNum(d.limit, 0), fee: fmtMoney(d.fee) })}</p></div>
+      <div class="card stack"><h3>${t('admin.plan.pending')}</h3>
+      ${d.pending.length ? d.pending.map((p) => html`<div class="card stack"><div class="row"><b class="grow">${p.name || p.customerId}</b><b>${fmtMoney(p.amount)}</b></div>
+        <p class="muted small">${t('dc.method.' + p.method)} · ${t('dc.ref')}: <b dir="ltr">${p.reference}</b> · ${t('admin.plan.orders')}: ${fmtNum(p.orders, 0)} · ${fmtDate(p.createdAt)}</p>${imgs([p.proof])}
+        <div class="row"><button class="btn ok" data-cp="confirm" data-id="${p.id}" data-amount="${p.amount}">${t('admin.dc.confirm')}</button><button class="btn danger" data-cp="reject" data-id="${p.id}">${t('admin.dc.reject')}</button></div></div>`) : html`<div class="empty">${t('admin.plan.none')}</div>`}</div>
+      <div class="card stack"><h3>${t('admin.plan.customers')}</h3>
+      ${d.customers.length ? d.customers.map((x) => html`<div class="row" style="padding:.4rem 0;border-bottom:1px solid var(--rule)"><b class="grow">${x.name || x.id}${x.blocked ? html` <span class="no-t"><b>${t('admin.dc.blocked')}</b></span>` : ''}<br><span class="muted small" dir="ltr">${x.phone || ''}</span></b>
+        <span class="small">${t('admin.plan.orders')}: <b>${fmtNum(x.orders, 0)}</b> / ${fmtNum(d.limit, 0)}</span><button class="btn sm" data-cp="reset" data-uid="${x.id}">${t('admin.plan.reset')}</button></div>`) : html`<div class="empty">${t('admin.plan.noCustomers')}</div>`}</div>
+      <div class="card stack"><h3>${t('admin.dc.recent')}</h3>
+      ${d.recent.length ? d.recent.map((p) => html`<div class="row small"><span class="grow"><b>${p.name || p.customerId}</b> · ${fmtMoney(p.amount)} · ${t('dc.method.' + p.method)} · <bdi>${p.reference}</bdi> · ${fmtDate(p.decidedAt || p.createdAt)}${p.note ? ' · ' + p.note : ''}</span><span class="${p.status === 'paid' ? 'ok-t' : 'no-t'}"><b>${t('dc.st.' + p.status)}</b></span></div>`) : html`<div class="empty">${t('admin.plan.none')}</div>`}</div>`);
+    hydrate(body);
+  }
+  const onClick = async (e) => {
+    const b = e.target.closest('[data-cp]'); if (!b) return;
+    try {
+      if (b.dataset.cp === 'confirm') {
+        if (!(await confirmDialog(t('admin.plan.confirmAsk', { amount: fmtMoney(+b.dataset.amount) }), { ok: t('admin.dc.confirm') }))) return;
+        const note = await promptDialog(t('admin.dc.note')); if (note === null) return;
+        await api('admin/cp/confirm', { id: b.dataset.id, action: 'confirm', note: note || '' });
+      } else if (b.dataset.cp === 'reject') {
+        const note = await promptDialog(t('admin.dc.rejectReason'), { required: true }); if (!note) return;
+        await api('admin/cp/confirm', { id: b.dataset.id, action: 'reject', note });
+      } else if (b.dataset.cp === 'reset') {
+        const note = await promptDialog(t('admin.plan.resetAsk'), { required: true }); if (!note) return;
+        await api('admin/cp/reset', { uid: b.dataset.uid, note });
+      }
+      toast(t('admin.plan.done')); load();
+    } catch (err) { onError(err); }
+  };
+  body.addEventListener('click', onClick); load();
+  return () => { dead = true; body.removeEventListener('click', onClick); };
+}
+
 function cod(body) {
   let dead = false;
   const stCls = (x) => (x === 'overdue' ? 'no-t' : x === 'paid' ? 'ok-t' : 'muted');
@@ -694,7 +735,15 @@ function settings(body) {
   const paySysCard = html`<div class="card stack"><h3>${t('admin.s.paySystem')}</h3><p class="hint">${t('admin.s.paySystemHint')}</p>
      <label class="row"><input type="radio" name="paySys" value="direct" ${S.dcEnabled === true ? 'checked' : ''}> <span>${t('admin.s.paySys.direct')}</span></label>
      <label class="row"><input type="radio" name="paySys" value="escrow" ${S.dcEnabled === true ? '' : 'checked'}> <span>${t('admin.s.paySys.escrow')}</span></label></div>`;
-  render(body, html`<form id="sf" class="stack">${paySysCard}${simpleCard}<div class="card stack"><h3>${t('admin.pricing')}</h3><div class="formula" style="margin:0">${t('landing.formula')}</div>
+  const cpCard = html`<div class="card stack"><h3>${t('admin.s.cpTitle')}</h3>
+     <label class="row"><input type="checkbox" name="cpEnabled" ${S.cpEnabled === true ? 'checked' : ''}> <span>${t('admin.s.cpEnabled')}</span></label>
+     <div class="grid-3"><label class="f">${t('admin.s.cpOrders')}<input type="number" name="cpOrders" min="1" max="100000" step="1" inputmode="numeric" value="${S.cpOrders ?? 10}" required></label>
+     <label class="f">${t('admin.s.cpFee')}<input type="number" name="cpFee" min="0" max="100000" step="1" inputmode="numeric" value="${S.cpFee ?? 50}" required></label></div></div>`;
+  const mapCard = html`<div class="card stack"><h3>${t('admin.s.mapTitle')}</h3><p class="hint">${t('admin.s.mapHint')}</p>
+     <label class="f">${t('admin.s.mapTileUrl')}<input name="mapTileUrl" dir="ltr" maxlength="290" value="${S.mapTileUrl ?? ''}" required></label>
+     <label class="f">${t('admin.s.mapAttribution')}<input name="mapAttribution" maxlength="120" value="${S.mapAttribution ?? ''}"></label>
+     <label class="f">${t('admin.s.routingUrl')}<input name="routingUrl" dir="ltr" maxlength="200" value="${S.routingUrl ?? ''}" required></label></div>`;
+  render(body, html`<form id="sf" class="stack">${paySysCard}${cpCard}${mapCard}${simpleCard}<div class="card stack"><h3>${t('admin.pricing')}</h3><div class="formula" style="margin:0">${t('landing.formula')}</div>
     <div class="grid-3">${num('perKm', 'perKm')}${num('minPrice', 'minPrice')}${num('commissionPct', 'commissionPct')}</div>
     <div class="grid-3">${num('newDriver.orders', 'newDriverOrders', 1)}${num('newDriver.commissionPct', 'newDriverPct')}</div></div>
     <div class="card stack"><h3>${t('admin.categories')}</h3>${kvRows('categories', S.categories)}</div>
@@ -725,6 +774,8 @@ function settings(body) {
     <div class="card stack"><h3>${t('admin.dc.settingsTitle')}</h3><p class="hint">${t('admin.dc.settingsHint')}</p>
       <div class="grid-2"><label class="f">${t('admin.s.dcPct')}<input type="number" name="dcPct" min="0" max="50" step="0.1" inputmode="decimal" value="${S.dcPct ?? 2}" required></label>
         <label class="f">${t('admin.s.dcLimit')}<input type="number" name="dcLimit" min="1" max="100000000" step="1" inputmode="numeric" value="${S.dcLimit ?? 1000}" required></label>
+        <label class="f">${t('admin.s.dcLimitOrders')}<input type="number" name="dcLimitOrders" min="0" max="100000" step="1" inputmode="numeric" value="${S.dcLimitOrders ?? 0}" required></label>
+        <label class="f">${t('admin.s.dcPerOrder')}<input type="number" name="dcPerOrder" min="0" max="10000" step="1" inputmode="numeric" value="${S.dcPerOrder ?? 0}" required></label>
         <label class="f">${t('admin.s.dcAutoHours')}<input type="number" name="dcAutoCompleteHours" min="0" max="720" step="1" inputmode="numeric" value="${S.dcAutoCompleteHours ?? 24}" required></label>
         <label class="f">${t('admin.s.dcWallet')}<input name="dcPay.wallet" maxlength="40" dir="ltr" value="${S.dcPay?.wallet || ''}"></label>
         <label class="f">${t('admin.s.dcWalletName')}<input name="dcPay.walletName" maxlength="80" value="${S.dcPay?.walletName || ''}"></label></div></div>
@@ -824,7 +875,7 @@ function settings(body) {
           dcPerKm: n('dcPerKm'), fineCreditToWallet: f.elements.fineCreditToWallet.checked, vehiclePricing: Object.fromEntries(['pickup', 'half_ton', 'jumbo', 'truck'].map((k) => [k, Object.fromEntries(['base', 'perKm', 'minPrice', 'kmFee'].map((f) => [f, n(`vp.${k}.${f}`)]))])),
           finesEnabled: f.elements.finesEnabled.checked, ...Object.fromEntries(['fineFreeCancelMin', 'fineWaitMin', 'fineEnRouteAmount', 'fineArrivedAmount', 'fineClaimHours', 'fineObjectHours', 'fineDriverSharePct', 'fineCollectorPct', 'fineMonthlyCap', 'fineMaxClaimsPerDay', 'fineBlockLimit', 'samePickupMeters', 'samePickupMax'].map((k) => [k, n(k)])),
           cfEnabled: f.elements.cfEnabled.checked, cfType: f.elements.cfType.value, cfValue: n('cfValue'), cfLimit: n('cfLimit'),
-          dcEnabled: f.elements.paySys.value === 'direct', dcPct: n('dcPct'), dcLimit: n('dcLimit'), dcAutoCompleteHours: n('dcAutoCompleteHours'), jobsRadiusKm: n('jobsRadiusKm'), dcPay: { wallet: f.elements['dcPay.wallet'].value.trim(), walletName: f.elements['dcPay.walletName'].value.trim() },
+          dcEnabled: f.elements.paySys.value === 'direct', cpEnabled: f.elements.cpEnabled.checked, cpOrders: n('cpOrders'), cpFee: n('cpFee'), mapTileUrl: f.elements.mapTileUrl.value.trim(), mapAttribution: f.elements.mapAttribution.value.trim(), routingUrl: f.elements.routingUrl.value.trim(), dcPct: n('dcPct'), dcLimit: n('dcLimit'), dcLimitOrders: n('dcLimitOrders'), dcPerOrder: n('dcPerOrder'), dcAutoCompleteHours: n('dcAutoCompleteHours'), jobsRadiusKm: n('jobsRadiusKm'), dcPay: { wallet: f.elements['dcPay.wallet'].value.trim(), walletName: f.elements['dcPay.walletName'].value.trim() },
           vehicleGuide: Object.fromEntries(['pickup', 'half_ton', 'jumbo', 'truck'].map((k) => [k, { maxKg: n(`vg.${k}.maxKg`), size: f.elements[`vg.${k}.size`].value }])),
           passengersEnabled: f.elements.passengersEnabled.checked, passengerClasses: readKv('passengerClasses'),
           levelDiscountPct: { trusted: n('levelDiscountPct.trusted'), pro: n('levelDiscountPct.pro'), elite: n('levelDiscountPct.elite') },

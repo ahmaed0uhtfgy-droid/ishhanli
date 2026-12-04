@@ -4,7 +4,7 @@ import { webcrypto as crypto } from 'node:crypto';
 import { onRequest } from '../functions/api/[[route]].js';
 import { JWKS_URL } from '../functions/_lib/core.js';
 import { trustOf } from '../functions/_lib/trust.js';
-import { dcDue, dcBlocked, dcPayable, fineCredit, calcPrice, kmFeeOf, dcFeesOn, vehicleOfSize, DEFAULTS as __D } from '../functions/_lib/logic.js'; __D.samePickupMax = 0; // حد «نفس النقطة» بيتختبر بالإعدادات في قسم الغرامات
+import { dcDue, dcBlocked, dcPayable, fineCredit, calcPrice, kmFeeOf, dcFeesOn, dcFixedFee, vehicleOfSize, DEFAULTS as __D } from '../functions/_lib/logic.js'; __D.samePickupMax = 0; // حد «نفس النقطة» بيتختبر بالإعدادات في قسم الغرامات
 import { makeFirestore } from './fake-firestore.mjs';
 import { DEFAULTS as __ESC } from '../functions/_lib/logic.js'; __ESC.dcEnabled = false; for (const k of Object.keys(__ESC.vehiclePricing)) __ESC.vehiclePricing[k] = { base: 0, perKm: 0, minPrice: 0, kmFee: 0 }; // الاختبارات دي بتفترض المعادلة العامة (التسعير لكل نوع تقديري جديد وليه اختبار خاص) // هذا الملف بيختبر تفعيل الدفع المباشر من الأدمن (من حالة مقفول)؛ الافتراضي الفعلي متغطّي في default.test.mjs
 
@@ -739,5 +739,41 @@ await ok('التعويض كمحفظة', sv9({ dcPct: 0, dcPerKm: 0, fineCreditTo
   await ok('رفض بعد ما سحب', call('admin1', 'admin/fines/decide', { id: b, action: 'reject', note: 'ادعاء كاذب' }, eS));
   check('اتسحب اللي لسه موجود بس (5) والرصيد مابقاش سالب', (FS.get('wallets/drvFF')?.balance || 0) === 0); }
 await ok('نرجّع الإعدادات', save({ dcEnabled: false, finesEnabled: false }));
+
+// ===== 10) حد السواق بعدد الطلبات + رسم ثابت لكل طلب (الأدمن بيتحكم فيهم) =====
+clearFines();
+const sv10 = (p) => save({ dcEnabled: true, dcPct: 2, dcPerKm: 0, dcPerOrder: 0, dcLimit: 1000000, dcLimitOrders: 0, finesEnabled: false, maxActiveJobs: 50, vehiclePricing: { pickup: { base: 0, perKm: 0, minPrice: 0, kmFee: 0 }, half_ton: { base: 0, perKm: 0, minPrice: 0, kmFee: 0 }, jumbo: { base: 0, perKm: 0, minPrice: 0, kmFee: 0 }, truck: { base: 0, perKm: 0, minPrice: 0, kmFee: 0 } }, ...p });
+await bad('حد عدد سالب', sv10({ dcLimitOrders: -1 }), 400, 'bad_input');
+await bad('رسم ثابت فوق الحد', sv10({ dcPerOrder: 10001 }), 400, 'bad_input');
+await bad('عميل مايغيّرش حد العدد', call('cF', 'admin/settings/save', { ...cur, dcLimitOrders: 3 }, eS), 403, 'forbidden');
+await ok('حد 2 طلب + رسم ثابت 5 (والحد بالمبلغ بعيد)', sv10({ dcPerOrder: 5, dcLimitOrders: 2 }));
+{ const S = (await call('cF', 'settings')).settings; check('الإعدادات اتحفظت', S.dcLimitOrders === 2 && S.dcPerOrder === 5);
+  check('حسابات نقية: توقف بالعدد أو بالمبلغ، والرسم الثابت لوحده بيشغّل الرسوم', dcBlocked(0, { ...S }, 2) && !dcBlocked(0, { ...S }, 1) && dcBlocked(1000000, { ...S }, 0) && !dcBlocked(0, { ...S, dcLimitOrders: 0 }, 999) && dcFeesOn({ dcEnabled: true, dcPct: 0, dcPerKm: 0, dcPerOrder: 5 }) && !dcFeesOn({ dcEnabled: true, dcPct: 0, dcPerKm: 0, dcPerOrder: 0 }) && dcFixedFee({ dcPerOrder: 5 }) === 5 && dcFixedFee({}) === 0); }
+FS.patch('users/drvXX', { dc_gross: 0, dc_orders: 0, dc_kmfee: 0, dc_km: 0, vehicle_type: 'pickup' });
+{ const mk2 = async () => ok('طلب (من غير تنضيف الطلبات الشغّالة)', make(100, eS, {}, false)); const heal = () => FS.patch('users/cF', { status: 'active', cancel_count: 0 }); const ids = [];
+  for (let i = 0; i < 2; i++) { const id = (await mk2()).id; setPrice(id, 100); patchData(id, { vehiclePick: 'pickup' }); ids.push(id); await ok(`سواق يقبل ${i + 1}`, call('drvXX', 'orders/accept', { orderId: id }, eS)); }
+  check('العدّاد 2 والمكسب 200', U('drvXX').dc_orders === 2 && U('drvXX').dc_gross === 200);
+  const sm = await ok('ملخص السواق', call('drvXX', 'dc/summary', {}, eS));
+  check('متوقف بالعدد رغم إن المبلغ بعيد عن الحد، والملخص بيعرض العدد والرسم', sm.blocked === true && sm.orders === 2 && sm.limitOrders === 2 && sm.perOrder === 5);
+  const x = (await mk2()).id; await bad('المتوقف بالعدد مايقبلش', call('drvXX', 'orders/accept', { orderId: x }, eS), 403, 'dc_blocked');
+  heal(); await ok('العميل يلغي طلب قبل الإكمال', call('cF', 'orders/cancel', { orderId: ids[0] }, eS));
+  check('الإلغاء رجّع العدّاد لـ1 والمكسب لـ100', U('drvXX').dc_orders === 1 && U('drvXX').dc_gross === 100);
+  await ok('بعد الإلغاء يقدر يقبل تاني', call('drvXX', 'orders/accept', { orderId: x }, eS));
+  check('العدّاد رجع 2 (متوقف تاني)', U('drvXX').dc_orders === 2);
+  heal(); await ok('العميل يلغي الطلب الجديد', call('cF', 'orders/cancel', { orderId: x }, eS));
+  await drive('drvXX', ids[1]); await ok('تسليم الطلب المتبقي', finish('drvXX', ids[1]));
+  check('الرسم الثابت 5 اتسجّل في دفتر السواق والطلب', U('drvXX').dc_kmfee === 5 && dataOf(ids[1]).kmFee === 5 && ledger('drvXX', ids[1])?.km_fee === 5);
+  const s2 = await ok('ملخص بعد التسليم', call('drvXX', 'dc/summary', {}, eS)); check('المطلوب = 2% من 100 + 5 رسم ثابت = 7', s2.commission === 7 && s2.due === 7 && s2.orders === 1);
+  const py = await ok('السواق يحوّل', call('drvXX', 'dc/pay', { method: 'wallet', proofRef: await up('drvXX', 'payment'), reference: 'CNT-0001' }, eS));
+  check('المبلغ 7 واتسجّل عدد الطلبات في طلب السداد', py.amount === 7 && FS.get(`dc_pay/${py.id}`).orders === 1);
+  const y = (await mk2()).id; setPrice(y, 100); patchData(y, { vehiclePick: 'pickup' }); await ok('طلب اتقبل بعد طلب السداد', call('drvXX', 'orders/accept', { orderId: y }, eS));
+  await ok('الأدمن يأكّد السداد', call('admin1', 'admin/dc/confirm', { id: py.id, action: 'confirm' }, eS));
+  check('اتخصم اللي اتسدّد بس: فضل طلب واحد (اللي اتقبل بعد الطلب)', U('drvXX').dc_orders === 1);
+  heal(); await ok('العميل يلغي', call('cF', 'orders/cancel', { orderId: y }, eS)); }
+FS.patch('users/drvXX', { dc_orders: -3 }); // طلبات اتقبلت قبل التحديث ثم اتلغت: العدّاد ماينزلش عن الصفر في الفحص
+check('عدّاد سالب مايوقفش حد', dcBlocked(0, { dcEnabled: true, dcPct: 2, dcLimit: 1000, dcLimitOrders: 2 }, -3) === false);
+await ok('الأدمن يقفل حد العدد والرسم الثابت', sv10({ dcPerOrder: 0, dcLimitOrders: 0, dcLimit: 1000 }));
+FS.patch('users/drvXX', { dc_orders: 0, dc_gross: 0, dc_kmfee: 0, dc_km: 0 });
+check('الافتراضي: مقفولين', __D.dcLimitOrders === 0 && __D.dcPerOrder === 0);
 
 console.log(`\n✅ اختبارات الدفع المباشر وعمولة المنصة نجحت (${pass} فحص)`);

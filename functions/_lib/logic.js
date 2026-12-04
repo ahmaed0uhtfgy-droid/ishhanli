@@ -13,6 +13,7 @@ export const DEFAULTS = {
   perKm: 10,               // جنيه لكل كيلومتر
   minPrice: 150,           // حد أدنى للسعر
   commissionPct: 12,       // عمولة الموقع %
+  mapTileUrl: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', mapAttribution: '© OpenStreetMap', routingUrl: 'https://router.project-osrm.org', // الخرائط: خدمات OSM العامة افتراضياً — الأدمن يبدّلها بمزوّد تجاري/مستضاف من الإعدادات (مفيش تعديل كود)
   roadFactor: 1.3,         // معامل تقريب المسافة لو خدمة الطرق مش متاحة
   ordersListLimit: 100,    // أقصى عدد طلبات في قايمة «طلباتي» للعميل والسواق (كل طلب = قراءة Firestore)
   geofenceMeters: 300,     // أقصى بُعد للسواق عن نقطة الاستلام/التسليم عند تغيير الحالة (0 = تعطيل)
@@ -76,7 +77,7 @@ export const DEFAULTS = {
   adminShowLegacy: false, // إظهار تبويبات نظام الضمان القديم (الدفعات/السحب/النزاعات/الاسترداد/COD) في الأدمن وهو مقفول
   // رسوم شركات الشحن (cf): الأدمن بيحدد كل حاجة (تشغيل، نوع الرسم ثابت/نسبة، قيمته، والحد). مقفول لحد ما الأدمن يفعّله.
   cfEnabled: false, cfType: 'fixed', cfValue: 0, cfLimit: 0,
-  dcEnabled: true, dcPct: 2, dcLimit: 1000, dcPay: { wallet: '', walletName: '' }, // الدفع المباشر هو النظام الأساسي. نظام الضمان القديم مقفول ومخفي (الأدمن يرجّعه من الإعدادات > نظام الدفع)
+  dcEnabled: true, dcPct: 2, dcLimit: 1000, dcLimitOrders: 0, dcPerOrder: 0, cpEnabled: false, cpOrders: 10, cpFee: 50, dcPay: { wallet: '', walletName: '' }, // الدفع المباشر هو النظام الأساسي. نظام الضمان القديم مقفول ومخفي (الأدمن يرجّعه من الإعدادات > نظام الدفع)
   // تسعير مستقل لكل نوع عربية (ربع نقل / نص نقل / نقل / جامبو): سعر فتح + سعر الكيلو + حد أدنى (0 = نستخدم المعادلة العامة: سعر الكيلو العام × معامل الحجم).
   // kmFee = رسوم المنصة على كل كيلومتر من مشاوير العربية دي (0 = نستخدم dcPerKm العام).
   // تسعير كل نوع عربية لوحده (الأدمن يعدّله من الإعدادات). الأرقام دي تقديرية مبدئية للبداية (مش من مصدر رسمي) وتتظبط حسب السوق عندك.
@@ -125,6 +126,11 @@ export const DEFAULTS = {
   referralWaiver: 0, referralWaiverCap: 0, // إعفاء الداعي (سواق/شركة) من رسوم المنصة بمبلغ ثابت بعد أول طلب مكتمل للمدعو + سقف شهري لكل داعي (0 = بدون سقف)
 };
 
+const TILE_RX = /^https:\/\/[A-Za-z0-9._~:/?#[\]@!$&()*+,;=%{}-]{4,290}$/;
+/** رابط بلاطات الخريطة: https بس ولازم فيه {z} و{x} و{y} (غير كده يرجع للافتراضي) */
+export const cleanTileUrl = (v, d = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png') => { const s = String(v ?? '').trim(); return TILE_RX.test(s) && ['{z}', '{x}', '{y}'].every((k) => s.includes(k)) ? s : d; };
+/** عنوان خدمة الطرق (OSRM-compatible): https بس، من غير / في الآخر ولا باراميترات */
+export const cleanRoutingUrl = (v, d = 'https://router.project-osrm.org') => { const s = String(v ?? '').trim().replace(/\/+$/, ''); return /^https:\/\/[a-z0-9.-]+(:\d{2,5})?(\/[A-Za-z0-9._~/-]*)?$/i.test(s) && s.length <= 200 ? s : d; };
 const num = (v, d, min = 0, max = 1e9) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Math.min(max, Math.max(min, Number(v))) : d);
 
 // الإعدادات بتتقرا في كل طلب تقريباً، فبنخزنها في ذاكرة الـ isolate لمدة قصيرة لتوفير قراءات Firestore (الكوتا المجانية 50 ألف قراءة/يوم).
@@ -144,7 +150,7 @@ export async function loadSettings(env) {
   const D = DEFAULTS;
   return {
     perKm: num(d.perKm, D.perKm), minPrice: num(d.minPrice, D.minPrice),
-    commissionPct: num(d.commissionPct, D.commissionPct, 0, 100), roadFactor: num(d.roadFactor, D.roadFactor, 1, 3), ordersListLimit: Math.floor(num(d.ordersListLimit, D.ordersListLimit, 20, 300)),
+    commissionPct: num(d.commissionPct, D.commissionPct, 0, 100), mapTileUrl: cleanTileUrl(d.mapTileUrl), mapAttribution: typeof d.mapAttribution === 'string' ? d.mapAttribution.slice(0, 120) : D.mapAttribution, routingUrl: cleanRoutingUrl(d.routingUrl), roadFactor: num(d.roadFactor, D.roadFactor, 1, 3), ordersListLimit: Math.floor(num(d.ordersListLimit, D.ordersListLimit, 20, 300)),
     geofenceMeters: num(d.geofenceMeters, D.geofenceMeters, 0, 100000),
     maxCancellations: num(d.maxCancellations, D.maxCancellations, 1, 1000),
     latePointsLimit: Math.floor(num(d.latePointsLimit, D.latePointsLimit, 0, 1000)),
@@ -174,7 +180,7 @@ export async function loadSettings(env) {
     codMaxAmount: Math.floor(num(d.codMaxAmount, D.codMaxAmount, 100, 1000000)), codBlockScope: d.codBlockScope === 'all' ? 'all' : 'cod',
     adminShowLegacy: d.adminShowLegacy === true,
     cfEnabled: d.cfEnabled === true, cfType: d.cfType === 'percent' ? 'percent' : 'fixed', cfValue: Math.round(num(d.cfValue, 0, 0, d.cfType === 'percent' ? 100 : 1e8) * 100) / 100, cfLimit: Math.floor(num(d.cfLimit, 0, 0, 1e8)),
-    dcEnabled: d.dcEnabled === undefined ? D.dcEnabled : d.dcEnabled === true, dcPct: Math.round(num(d.dcPct, D.dcPct, 0, 50) * 10) / 10, dcLimit: Math.floor(num(d.dcLimit, D.dcLimit, 1, 1e8)),
+    dcEnabled: d.dcEnabled === undefined ? D.dcEnabled : d.dcEnabled === true, dcPct: Math.round(num(d.dcPct, D.dcPct, 0, 50) * 10) / 10, dcLimit: Math.floor(num(d.dcLimit, D.dcLimit, 1, 1e8)), dcLimitOrders: Math.floor(num(d.dcLimitOrders, 0, 0, 100000)), dcPerOrder: Math.round(num(d.dcPerOrder, 0, 0, 10000)), cpEnabled: d.cpEnabled === true, cpOrders: Math.floor(num(d.cpOrders, 10, 1, 100000)), cpFee: Math.round(num(d.cpFee, 50, 0, 100000)),
     finesEnabled: d.finesEnabled === true, fineFreeCancelMin: Math.floor(num(d.fineFreeCancelMin, D.fineFreeCancelMin, 0, 1440)), fineWaitMin: Math.floor(num(d.fineWaitMin, D.fineWaitMin, 0, 1440)),
     fineEnRouteAmount: Math.floor(num(d.fineEnRouteAmount, D.fineEnRouteAmount, 0, 100000)), fineArrivedAmount: Math.floor(num(d.fineArrivedAmount, D.fineArrivedAmount, 0, 100000)),
     fineClaimHours: Math.floor(num(d.fineClaimHours, D.fineClaimHours, 0, 720)), fineObjectHours: Math.floor(num(d.fineObjectHours, D.fineObjectHours, 0, 720)),
@@ -210,14 +216,28 @@ export function haversineM(a, b) {
 }
 
 /** المسافة بالكيلومتر: OSRM (مجاني) وبديله الخط المستقيم × roadFactor */
+const routeMem = new Map(); let routeDownUntil = 0; // كاش في ذاكرة الـisolate + قاطع: لو الخدمة وقعت/اتحجبت نوقف المحاولات 30 ثانية ونرجع للتقدير فوراً (بدل ما كل طلب يستنى المهلة)
+export const _routeCacheReset = () => { routeMem.clear(); routeDownUntil = 0; }; // للاختبارات بس
 export async function distanceKm(a, b, settings) {
-  try {
-    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 4000);
-    const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${a.lng},${a.lat};${b.lng},${b.lat}?overview=false`, { signal: ctl.signal });
-    clearTimeout(t);
-    const j = await r.json();
-    if (j.code === 'Ok' && j.routes?.[0]?.distance > 0) return { km: Math.round(j.routes[0].distance / 100) / 10, source: 'osrm' };
-  } catch { /* fallback below */ }
+  const base = cleanRoutingUrl(settings?.routingUrl), t0 = Date.now();
+  const key = base + '|' + [a.lat, a.lng, b.lat, b.lng].map((x) => Number(x).toFixed(4)).join(','); // تقريب ≈ 11 متر: نفس الرحلة المتكررة من غير استدعاء جديد
+  const hit = routeMem.get(key);
+  if (hit && hit.exp > t0) return { km: hit.km, source: 'osrm' };
+  if (t0 >= routeDownUntil) {
+    try {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 4000);
+      const r = await fetch(`${base}/route/v1/driving/${a.lng},${a.lat};${b.lng},${b.lat}?overview=false`, { signal: ctl.signal });
+      clearTimeout(t);
+      const j = await r.json();
+      if (j.code === 'Ok' && j.routes?.[0]?.distance > 0) {
+        const km = Math.round(j.routes[0].distance / 100) / 10;
+        if (routeMem.size >= 500) routeMem.delete(routeMem.keys().next().value); // أقدم مدخل يتشال
+        routeMem.set(key, { km, exp: t0 + 6 * 3600e3 });
+        return { km, source: 'osrm' };
+      }
+      routeDownUntil = t0 + 30000; // رد غير سليم (حظر/ضغط): استراحة قصيرة
+    } catch { routeDownUntil = t0 + 30000; /* نرجع للتقدير تحت */ }
+  }
   return { km: Math.round((haversineM(a, b) * settings.roadFactor) / 100) / 10, source: 'estimate' };
 }
 
@@ -250,14 +270,20 @@ export const dcPayable = (gross, pct, credit, held, kmFee = 0) => {
 };
 /** السواق بيتوقف لما إجمالي مكسبه غير المسدَّد يوصل للحد أو يعدّيه (الحد نفسه = متوقف). النظام مقفول أو النسبة 0 = مفيش توقيف. */
 /** فيه رسوم للمنصة على السواقين أصلاً؟ (نسبة أو رسوم كيلومتر عامة أو لأي عربية) */
-export const dcFeesOn = (s) => s.dcEnabled === true && (s.dcPct > 0 || s.dcPerKm > 0 || PRICE_VEHICLES.some((k) => s.vehiclePricing?.[k]?.kmFee > 0));
+export const dcFeesOn = (s) => s.dcEnabled === true && (s.dcPct > 0 || s.dcPerKm > 0 || s.dcPerOrder > 0 || PRICE_VEHICLES.some((k) => s.vehiclePricing?.[k]?.kmFee > 0));
 /** رسوم المنصة على كيلومترات مشوار: كيلومتر × سعر الكيلو للعربية (أو العام)، بجنيه صحيح */
 export const kmFeeOf = (s, km, vehicle) => { const vp = vehicle ? s.vehiclePricing?.[vehicle] : null, rate = vp?.kmFee > 0 ? vp.kmFee : s.dcPerKm || 0; return Math.max(0, Math.round((Number(km) || 0) * rate)); };
 /** رسوم شركات الشحن: شغّال لما الأدمن يفعّله ويحدد حد وقيمة. الحد بيتفحص قبل قبول الطلب (تحت الحد = يقبل حتى لو الطلب هيعدّيه)، وبعد الوصول للحد الحساب يتوقف لحد ما يسدّد. */
 export const cfOn = (s) => s.cfEnabled === true && s.cfLimit > 0 && s.cfValue > 0;
 export const cfBlocked = (cycle, s) => cfOn(s) && (Number(cycle) || 0) >= s.cfLimit;
 export const cfDue = (cycle, s) => (!cfOn(s) ? 0 : s.cfType === 'percent' ? Math.round(((Number(cycle) || 0) * Math.min(100, s.cfValue)) / 100) : Math.round(s.cfValue));
-export const dcBlocked = (gross, s) => dcFeesOn(s) && (Number(gross) || 0) >= s.dcLimit;
+/** السواق بيتوقف لو إجمالي مكسبه غير المسدَّد وصل لحد المبلغ، أو عدد طلباته غير المسدَّدة وصل لحد العدد (dcLimitOrders، 0 = مقفول). أي واحد فيهم كفاية. */
+export const dcBlocked = (gross, s, orders = 0) => dcFeesOn(s) && ((Number(gross) || 0) >= s.dcLimit || (s.dcLimitOrders > 0 && (Number(orders) || 0) >= s.dcLimitOrders));
+/** باقة العميل: بعد cpOrders طلب (كل الطلبات، والملغي بيتشال من العدّ) العميل يدفع cpFee جنيه، ولو ماسدّدش مايقدرش يعمل طلب جديد لحد ما الأدمن يأكّد السداد. تشتغل في أي نظام دفع. */
+export const cpOn = (s) => s.cpEnabled === true && s.cpOrders > 0 && s.cpFee > 0;
+export const cpBlocked = (count, s) => cpOn(s) && (Number(count) || 0) >= s.cpOrders;
+/** رسم ثابت على كل طلب مكتمل (جنيه صحيح، 0 = مقفول): بيتسجّل مع رسوم الكيلومتر في نفس دفتر السواق */
+export const dcFixedFee = (s) => Math.max(0, Math.round(Number(s.dcPerOrder) || 0));
 
 /** توزيع المبلغ: عمولة الموقع (مقرّبة لجنيه) والباقي للسواق — أرقام صحيحة دايماً */
 export function split(amount, pct) {
@@ -281,7 +307,7 @@ export function sanitizeSettings(b) {
     return out;
   };
   return {
-    perKm: n(b.perKm, 0, 10000), minPrice: n(b.minPrice, 0, 1e6), commissionPct: n(b.commissionPct, 0, 100), roadFactor: n(b.roadFactor, 1, 3), ordersListLimit: Math.floor(n(b.ordersListLimit, 20, 300)),
+    perKm: n(b.perKm, 0, 10000), minPrice: n(b.minPrice, 0, 1e6), commissionPct: n(b.commissionPct, 0, 100), mapTileUrl: b.mapTileUrl === undefined ? DEFAULTS.mapTileUrl : (cleanTileUrl(b.mapTileUrl, null) ?? (() => { throw bad(); })()), mapAttribution: String(b.mapAttribution ?? DEFAULTS.mapAttribution).trim().slice(0, 120), routingUrl: b.routingUrl === undefined ? DEFAULTS.routingUrl : (cleanRoutingUrl(b.routingUrl, null) ?? (() => { throw bad(); })()), roadFactor: n(b.roadFactor, 1, 3), ordersListLimit: Math.floor(n(b.ordersListLimit, 20, 300)),
     geofenceMeters: n(b.geofenceMeters, 0, 100000), maxCancellations: Math.floor(n(b.maxCancellations, 1, 1000)), latePointsLimit: Math.floor(n(b.latePointsLimit ?? 5, 0, 1000)), valueGuardOn: b.valueGuardOn === true, valueGuardFrom: Math.floor(n(b.valueGuardFrom ?? 20000, 1, 1e9)), minWithdraw: Math.floor(n(b.minWithdraw, 1, 1e7)),
     testPayments: b.testPayments === true,
     autoApproveCustomers: b.autoApproveCustomers === true,
@@ -305,7 +331,7 @@ export function sanitizeSettings(b) {
     codMaxAmount: Math.floor(n(b.codMaxAmount ?? DEFAULTS.codMaxAmount, 100, 1000000)), codBlockScope: b.codBlockScope === 'all' ? 'all' : 'cod',
     adminShowLegacy: b.adminShowLegacy === true,
     cfEnabled: b.cfEnabled === true, cfType: b.cfType === 'percent' ? 'percent' : 'fixed', cfValue: Math.round(n(b.cfValue ?? 0, 0, b.cfType === 'percent' ? 100 : 1e8) * 100) / 100, cfLimit: Math.floor(n(b.cfLimit ?? 0, 0, 1e8)),
-    dcEnabled: b.dcEnabled === true, dcPct: Math.round(n(b.dcPct ?? DEFAULTS.dcPct, 0, 50) * 10) / 10, dcLimit: Math.floor(n(b.dcLimit ?? DEFAULTS.dcLimit, 1, 1e8)),
+    dcEnabled: b.dcEnabled === true, dcPct: Math.round(n(b.dcPct ?? DEFAULTS.dcPct, 0, 50) * 10) / 10, dcLimit: Math.floor(n(b.dcLimit ?? DEFAULTS.dcLimit, 1, 1e8)), dcLimitOrders: Math.floor(n(b.dcLimitOrders ?? 0, 0, 100000)), dcPerOrder: Math.round(n(b.dcPerOrder ?? 0, 0, 10000)), cpEnabled: b.cpEnabled === true, cpOrders: Math.floor(n(b.cpOrders ?? 10, 1, 100000)), cpFee: Math.round(n(b.cpFee ?? 50, 0, 100000)),
     finesEnabled: b.finesEnabled === true, fineFreeCancelMin: Math.floor(n(b.fineFreeCancelMin ?? DEFAULTS.fineFreeCancelMin, 0, 1440)), fineWaitMin: Math.floor(n(b.fineWaitMin ?? DEFAULTS.fineWaitMin, 0, 1440)),
     fineEnRouteAmount: Math.floor(n(b.fineEnRouteAmount ?? DEFAULTS.fineEnRouteAmount, 0, 100000)), fineArrivedAmount: Math.floor(n(b.fineArrivedAmount ?? DEFAULTS.fineArrivedAmount, 0, 100000)),
     fineClaimHours: Math.floor(n(b.fineClaimHours ?? DEFAULTS.fineClaimHours, 0, 720)), fineObjectHours: Math.floor(n(b.fineObjectHours ?? DEFAULTS.fineObjectHours, 0, 720)),

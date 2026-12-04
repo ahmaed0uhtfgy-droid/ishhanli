@@ -9,6 +9,7 @@ import { uploadImage } from '../storage.js';
 import { recommendVehicle, VEHICLE_KEYS } from '../estimate.js';
 import { vehicleSvg } from '../vehicles.js';
 import { welcomeCard } from './welcome.js';
+import { cpBannerFromState } from './customer-plan.js';
 
 // غراماتي: الغرامة المستحقة (بتتحصّل مع الطلب الجاي) + مطالبات التعويض: «عوّضت السواق» أو «اعتراض» خلال المهلة
 const finesCustomer = (f) => !f || !(f.due > 0 || f.claims.length) ? '' : html`<section class="card stack"><h3>${t('fine.title')}</h3>
@@ -19,7 +20,7 @@ const finesCustomer = (f) => !f || !(f.due > 0 || f.claims.length) ? '' : html`<
     <div class="row">${x.status === 'open' ? html`<button class="btn ok sm" data-fine="declare" data-id="${x.orderId}">${t('fine.declareBtn')}</button>` : ''}${x.status === 'applied' && !x.objected && f.objectHours > 0 && Date.now() - x.appliedAt <= f.objectHours * 3600000 ? html`<button class="btn ghost sm" data-fine="object" data-id="${x.orderId}">${t('fine.objectBtn')}</button>` : ''}</div></li>`)}</ul></section>`;
 
 export function renderCustomerHome(el) {
-  render(el, html`<div class="page-head"><h1>${t('nav.myOrders')}</h1><a class="btn primary" href="#/customer/new">${t('nav.newOrder')}</a></div><div id="fines" class="stack"></div><div id="list" class="stack">${skeleton(3)}</div>`);
+  render(el, html`<div class="page-head"><h1>${t('nav.myOrders')}</h1><a class="btn primary" href="#/customer/new">${t('nav.newOrder')}</a></div>${cpBannerFromState()}<div id="fines" class="stack"></div><div id="list" class="stack">${skeleton(3)}</div>`);
   const list = $('#list', el), prev = new Map(); let first = true;
   const loadFines = async () => { if (state.profile.role === 'admin') return; try { render($('#fines', el), finesCustomer(await api('fines/mine', {}))); } catch { /* مش حرج: القائمة تكمل */ } };
   const onFine = async (e) => {
@@ -52,7 +53,7 @@ export function renderNewOrder(el) {
   const saved = Array.isArray(state.profile?.addresses) ? state.profile.addresses : [];
   const hasMap = !!window.L?.map; // الخريطة اختيارية: من غيرها بنحدد النقط بالبحث/العناوين المحفوظة/الموقع الحالي والطلب يتبعت عادي
 
-  render(el, html`<div class="page-head"><h1>${t('nav.newOrder')}</h1></div>${state.profile?.fineDue > 0 ? html`<div class="action bad"><p>${t('fine.newOrderNote', { fine: fmtMoney(state.profile.fineDue) })}</p></div>` : ''}
+  render(el, html`<div class="page-head"><h1>${t('nav.newOrder')}</h1></div>${cpBannerFromState()}${state.profile?.fineDue > 0 ? html`<div class="action bad"><p>${t('fine.newOrderNote', { fine: fmtMoney(state.profile.fineDue) })}</p></div>` : ''}
   <details class="howto card"><summary>${t('howto.summary')}</summary>${welcomeCard({ cta: false })}</details>
   <div class="order-layout">
     <form id="f" class="card stack" novalidate>
