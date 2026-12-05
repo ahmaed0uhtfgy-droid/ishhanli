@@ -13,11 +13,19 @@ jobs:
     timeout-minutes: 6
     steps:
       - name: Call blog cron
+        shell: bash
         env:
           BLOG_CRON_KEY: ${{ secrets.BLOG_CRON_KEY }}
+          CRON_URL: https://ishhanli.pages.dev/api/blog/cron
         run: |
-          if [ -z "$BLOG_CRON_KEY" ]; then echo "::error::BLOG_CRON_KEY secret ناقص في GitHub"; exit 1; fi
-          # التوليد ممكن ياخد لحد دقيقتين، فنستنى لحد 290 ثانية. أي رد مش 2xx بيفشّل الـjob (وGitHub يبعتلك إيميل)
-          curl --silent --show-error --fail-with-body --max-time 290 \
-            -X POST -H "x-cron-key: $BLOG_CRON_KEY" \
-            "https://ishhanli.pages.dev/api/blog/cron" | head -c 400; echo
+          set -u
+          KEY="$(printf '%s' "$BLOG_CRON_KEY" | tr -d '[:space:]')"   # بيشيل أي مسافة/سطر جديد اتنسخ مع المفتاح
+          if [ -z "$KEY" ]; then echo "::error::BLOG_CRON_KEY secret ناقص في GitHub"; exit 1; fi
+          # التوليد ممكن ياخد لحد دقيقتين، فنستنى لحد 290 ثانية
+          CODE="$(curl --silent --show-error --max-time 290 -o /tmp/body.txt -w '%{http_code}' -X POST -H "x-cron-key: $KEY" "$CRON_URL" || echo 000)"
+          echo "HTTP $CODE"; head -c 400 /tmp/body.txt; echo
+          case "$CODE" in
+            2??) exit 0 ;;
+            403) echo "::error::403 forbidden: المفتاح مش مطابق للي في Cloudflare Pages، أو الـSecret مش متاح للنشر الحالي (Production) أو ما اتعملش Redeploy"; exit 1 ;;
+            *)   echo "::error::فشل النداء (HTTP $CODE)"; exit 1 ;;
+          esac
