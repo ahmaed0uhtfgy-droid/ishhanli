@@ -1,0 +1,23 @@
+name: blog-cron
+# بيصحّي توليد المقالات التلقائي كل 3 ساعات (UTC). السيرفر هو اللي بيقرر هل الميعاد جه (حسب "كل كام ساعة" في اللوحة)، فتكرار النداء آمن.
+on:
+  schedule:
+    - cron: '23 */3 * * *'
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Call blog cron
+        env:
+          BLOG_CRON_KEY: ${{ secrets.BLOG_CRON_KEY }}
+        run: |
+          if [ -z "$BLOG_CRON_KEY" ]; then echo "::error::BLOG_CRON_KEY secret ناقص في GitHub"; exit 1; fi
+          # التوليد ممكن ياخد لحد دقيقتين، فنستنى لحد 290 ثانية. أي رد مش 2xx بيفشّل الـjob (وGitHub يبعتلك إيميل)
+          curl --silent --show-error --fail-with-body --max-time 290 \
+            -X POST -H "x-cron-key: $BLOG_CRON_KEY" \
+            "https://ishhanli.pages.dev/api/blog/cron" | head -c 400; echo
