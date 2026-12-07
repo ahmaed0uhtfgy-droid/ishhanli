@@ -1008,7 +1008,18 @@ const ROUTES = {
     if (o.customerId !== c.uid) throw new HttpError(403, 'forbidden');
     if (o.status !== (o.payMode === 'before' ? 'awaiting_payment' : 'accepted')) throw new HttpError(409, 'bad_state');
     const proof = fileRef(c.body.proofRef); await ownFiles(c.env, c.uid, [proof]);
-    await F.run(c.env, orderUpdate(c.env, o, { status: 'payment_review', paymentProof: proof, paymentRef: str(c.body.reference ?? '', 0, 40), paymentSubmittedAt: now(), paymentRejectReason: null }, L('payment_review', c.uid)));
+    const reference = str(c.body.reference ?? '', 0, 40);
+    // رقم مرجع التحويل مرة واحدة بس (زي سداد السواق/باقة العميل): نفس التحويل ما يتقدّمش لأكتر من طلب. مرجع أقصر من 4 حروف مش بيتفحص (اختياري زي الأول)
+    const refKey = reference.replace(/\s+/g, '').length >= 4 ? await dcRefKey('op', reference) : null;
+    const used = refKey ? await F.get(c.env, `op_ref/${refKey}`) : null;
+    if (used && used.order_id !== o.id) throw new HttpError(409, 'reference_used');
+    try {
+      await F.run(c.env, [...orderUpdate(c.env, o, { status: 'payment_review', paymentProof: proof, paymentRef: reference, paymentSubmittedAt: now(), paymentRejectReason: null }, L('payment_review', c.uid)),
+        ...(refKey && !used ? [F.create(`op_ref/${refKey}`, { order_id: o.id, uid: c.uid, at: now() })] : [])]);
+    } catch (e) {
+      if (e.code === 'conflict' && refKey && !used) { const now2 = await F.get(c.env, `op_ref/${refKey}`); if (now2 && now2.order_id !== o.id) throw new HttpError(409, 'reference_used'); } // طلبين بنفس المرجع في نفس اللحظة: التاني يخسر
+      throw e;
+    }
     toAdmins(c, 'proof', { no: orderNo(o.id) }, '/#/admin/payments');
     return { ok: true };
   },
@@ -1831,7 +1842,9 @@ const ROUTES = {
     if (c.body.action === 'confirm') { patch = { status: pre ? 'open' : 'paid', escrowStatus: 'held', paidAt: now(), paymentConfirmedBy: admin.uid }; logStatus = patch.status; }
     else if (c.body.action === 'reject') { patch = { status: pre ? 'awaiting_payment' : 'accepted', paymentRejectReason: str(c.body.note ?? '', 0, 200), paymentProof: null, paymentRef: null }; logStatus = 'payment_rejected'; }
     else throw new HttpError(400, 'bad_action');
+    const oldRefKey = c.body.action === 'reject' && String(o.paymentRef ?? '').replace(/\s+/g, '').length >= 4 ? await dcRefKey('op', o.paymentRef) : null; // الرفض بيحرّر المرجع عشان العميل يبعت التحويل الصحيح (زي cp/confirm)
     await F.run(c.env, [orderUpdate(c.env, o, patch, L(logStatus, admin.uid, pre && c.body.action === 'confirm' ? { note: 'prepaid_confirmed' } : {})),
+      ...(oldRefKey ? [F.del(`op_ref/${oldRefKey}`)] : []),
       auditLog(admin, c.body.action === 'confirm' ? 'payment.confirm' : 'payment.reject', { targetType: 'order', targetId: o.id, note: String(c.body.note ?? ''), meta: { price: o.price, prepaid: pre } })]);
     const url = `/#/order/${o.id}`;
     if (c.body.action === 'confirm') {

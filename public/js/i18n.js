@@ -615,6 +615,7 @@ const ROWS = [
   ['err.cp_blocked', 'وصلت لحد باقة الطلبات: سدّد الرسم من صفحة «باقتي» عشان تقدر تعمل طلب جديد.', 'You reached the orders plan limit: pay the fee from the My plan page to place a new order.'],
   ['err.cp_not_due', 'لسه ماوصلتش لحد الباقة.', 'You have not reached the plan limit yet.'],
   ['err.cp_pending', 'عندك تحويل قيد المراجعة بالفعل.', 'You already have a transfer under review.'],
+  ['err.reference_used', 'رقم المرجع ده اتسجّل قبل كده على طلب تاني. ابعت رقم مرجع التحويل الصحيح بتاع الطلب ده.', 'This transfer reference was already used for another order. Send the correct reference for this order.'],
   ['err.cp_conflict', 'عدد طلباتك اتغيّر دلوقتي. حدّث الصفحة وجرّب تاني.', 'Your order count just changed. Refresh and try again.'],
   ['err.cp_off', 'باقة الطلبات مش مفعّلة.', 'The orders plan is not active.'],
   ['fees.title', 'رسوم المنصة', 'Platform fees'],
