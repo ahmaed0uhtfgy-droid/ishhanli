@@ -255,7 +255,7 @@ export async function generateAndSave(env, topic, angleIdx, { publish = false } 
 }
 
 // ---------- الإعدادات والتشغيل التلقائي ----------
-const CFG_DEFAULT = { topics: [], autoEnabled: false, everyHours: 24, autoPublish: false, cursor: 0, lastAutoAt: 0, lastError: '' };
+const CFG_DEFAULT = { topics: [], autoEnabled: false, everyHours: 24, autoPublish: false, cursor: 0, lastAutoAt: 0, lastTryAt: 0, lastError: '' };
 export async function getConfig(env) { const r = await F.get(env, 'blog_config/main'); return { ...CFG_DEFAULT, ...jparse(r?.v, {}) }; }
 async function putConfig(env, c) { await F.run(env, [F.set('blog_config/main', { k: 'main', v: JSON.stringify(c) })]); }
 export function cleanConfig(b, old = CFG_DEFAULT) {
@@ -266,6 +266,7 @@ export function cleanConfig(b, old = CFG_DEFAULT) {
 export async function saveConfig(env, b) { const c = cleanConfig(b, await getConfig(env)); await putConfig(env, c); return c; }
 
 let lastCheck = 0;
+const RETRY_MS = 2 * 3600e3; // أقل فاصل بين محاولتين تلقائيتين (بعد فشل أو قطع)
 /** يشغّل مقال واحد لو الموعد جه. بيتنده من زيارات الموقع (مفيش Cron في Cloudflare Pages) ومن /api/blog/cron بمفتاح. بيتأكد من الإعدادات مرة كل 10 دقايق على الأكثر في نفس الـisolate. */
 export async function autoTick(env, { force = false, throttle = !force } = {}) {
   if (throttle) { if (Date.now() - lastCheck < 600000) return { skipped: 'throttle' }; lastCheck = Date.now(); }
@@ -274,14 +275,17 @@ export async function autoTick(env, { force = false, throttle = !force } = {}) {
   if (!cfg.topics.length) return { skipped: 'no_topics' };
   if (!aiProvider(env)) { if (cfg.lastError !== 'ai_not_configured') await putConfig(env, { ...cfg, lastError: 'ai_not_configured' }); return { skipped: 'ai_not_configured' }; }
   if (!force && now() < Number(cfg.lastAutoAt || 0) + cfg.everyHours * 3600e3) return { skipped: 'not_due' };
+  if (!force && now() < Number(cfg.lastTryAt || 0) + RETRY_MS) return { skipped: 'retry_wait' }; // محاولة حصلت من شوية (نجحت/فشلت/اتقطعت): نستنى قبل ما نعيد عشان ما نحرقش حصة الذكاء الاصطناعي
   const n = cfg.topics.length, topic = cfg.topics[cfg.cursor % n], angle = Math.floor(cfg.cursor / n);
-  await putConfig(env, { ...cfg, lastAutoAt: now() }); // نحجز الموعد قبل التوليد: لو فشل نحاول تاني في الموعد الجاي مش في كل زيارة
+  // الموعد الأساسي (lastAutoAt) بيتحدّث عند النجاح بس. قبل التوليد بنسجّل وقت المحاولة وعلامة «interrupted»: لو الطلب اتقطع (مثلاً waitUntil بيتوقف بعد ~30 ثانية في Workers) العلامة بتفضل ظاهرة في اللوحة والمحاولة الجاية بعد RETRY_MS مش بعد everyHours كاملة
+  await putConfig(env, { ...cfg, lastTryAt: now(), lastError: 'interrupted' });
   try {
     const a = await generateAndSave(env, topic, angle, { publish: cfg.autoPublish });
-    await putConfig(env, { ...(await getConfig(env)), cursor: cfg.cursor + 1, lastError: '' });
+    await putConfig(env, { ...(await getConfig(env)), cursor: cfg.cursor + 1, lastAutoAt: now(), lastTryAt: 0, lastError: '' });
     return { ok: true, id: a.id, status: a.status };
   } catch (e) {
-    await putConfig(env, { ...(await getConfig(env)), lastError: String(e?.code || e?.message || 'error').slice(0, 80) });
+    const code = String(e?.code || e?.message || 'error').slice(0, 60), detail = e?.detail ? ': ' + String(e.detail) : ''; // التفاصيل (مفتاح متشال منها) بتظهر للأدمن بس في «آخر خطأ تلقائي»
+    await putConfig(env, { ...(await getConfig(env)), lastError: (code + detail).slice(0, 300) });
     return { error: e?.code || 'error' };
   }
 }
