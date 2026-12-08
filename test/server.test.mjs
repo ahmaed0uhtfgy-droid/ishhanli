@@ -115,14 +115,14 @@ await bad('ملف مش JPEG', call('cust1', 'files/upload', { kind: 'id', data: 
 FS.put('settings/pricing', { v: JSON.stringify({ autoApproveCustomers: false }) }); // اختبار مسار الموافقة اليدوية
 for (const [uid, p] of Object.entries(people)) {
   const body = { ...p, idRef: await up(uid, 'id') };
-  if (p.role === 'driver') { body.licenseRef = await up(uid, 'license'); body.vehicleRegRef = await up(uid, 'vehicle'); body.vehiclePhotoRef = await up(uid, 'vehiclePhoto'); }
+  if (p.role === 'driver') { body.idBackRef = await up(uid, 'idBack'); body.licenseRef = await up(uid, 'license'); body.vehicleRegRef = await up(uid, 'vehicle'); body.vehiclePhotoRef = await up(uid, 'vehiclePhoto'); }
   await ok(`تسجيل ${uid}`, call(uid, 'register', body));
 }
 check('السواق ليه محفظة', wallet('drv1').balance === 0);
 check('الحساب pending', U('cust1').status === 'pending');
 const stolen = (await ok('رفع', call('cust1', 'files/upload', { kind: 'id', data: JPEG }))).ref;
 await bad('تكرار الموبايل/الرقم القومي', call('cust9', 'register', { ...people.cust1, idRef: await up('cust9', 'id') }), 409, 'duplicate');
-await bad('التسجيل بملف مش بتاعه', call('cust8', 'register', { ...people.drv1, phone: '01066666666', nationalId: '29901011234567', idRef: stolen, licenseRef: await up('cust8', 'license'), vehicleRegRef: await up('cust8', 'vehicle'), vehiclePhotoRef: await up('cust8', 'vehiclePhoto') }), 400, 'bad_file');
+await bad('التسجيل بملف مش بتاعه', call('cust8', 'register', { ...people.drv1, phone: '01066666666', nationalId: '29901011234567', idRef: stolen, idBackRef: await up('cust8', 'idBack'), licenseRef: await up('cust8', 'license'), vehicleRegRef: await up('cust8', 'vehicle'), vehiclePhotoRef: await up('cust8', 'vehiclePhoto') }), 400, 'bad_file');
 await bad('رقم قومي غلط (سواق)', call('cust7', 'register', { ...people.drv1, phone: '01077777777', nationalId: '123', idRef: await up('cust7', 'id') }), 400, 'bad_national_id');
 await bad('حساب لسه معلّق', call('cust1', 'quote', { pickup: CAIRO, dropoff: GIZA, category: 'goods', size: 'small' }), 403, 'account_not_active');
 await bad('حساب معلّق ما يعدّلش بياناته', call('cust1', 'account/update', { name: 'محاولة' }), 403, 'account_not_active');
@@ -138,7 +138,7 @@ const badges0 = await ok('badges', call('admin1', 'admin/badges')); assert.equal
 // الافتراضي (من غير إعدادات محفوظة): العميل بيتفعّل تلقائياً، والسواق لازم مراجعة يدوية
 FS.put('settings/pricing', { v: JSON.stringify({}) });
 {
-  const reg = async (uid, p) => { const body = { ...p, idRef: await up(uid, 'id') }; if (p.role === 'driver') { body.licenseRef = await up(uid, 'license'); body.vehicleRegRef = await up(uid, 'vehicle'); body.vehiclePhotoRef = await up(uid, 'vehiclePhoto'); } return ok(`تسجيل ${uid}`, call(uid, 'register', body)); };
+  const reg = async (uid, p) => { const body = { ...p, idRef: await up(uid, 'id') }; if (p.role === 'driver') { body.idBackRef = await up(uid, 'idBack'); body.licenseRef = await up(uid, 'license'); body.vehicleRegRef = await up(uid, 'vehicle'); body.vehiclePhotoRef = await up(uid, 'vehiclePhoto'); } return ok(`تسجيل ${uid}`, call(uid, 'register', body)); };
   await reg('autoC', { role: 'customer', name: 'عميل تلقائي', phone: '01099990001', nationalId: '29001011999991' });
   await reg('autoD', { role: 'driver', name: 'سواق مراجعة', phone: '01299990002', nationalId: '28001011999992', vehicleType: 'pickup' });
   check('العميل بيتفعّل تلقائياً افتراضياً', U('autoC').status === 'active');
@@ -353,7 +353,7 @@ const more = {
 };
 for (const [uid, p] of Object.entries(more)) {
   const body = { ...p, idRef: await up(uid, 'id') };
-  if (p.role === 'driver') { body.licenseRef = await up(uid, 'license'); body.vehicleRegRef = await up(uid, 'vehicle'); body.vehiclePhotoRef = await up(uid, 'vehiclePhoto'); }
+  if (p.role === 'driver') { body.idBackRef = await up(uid, 'idBack'); body.licenseRef = await up(uid, 'license'); body.vehicleRegRef = await up(uid, 'vehicle'); body.vehiclePhotoRef = await up(uid, 'vehiclePhoto'); }
   await ok(`تسجيل ${uid}`, call(uid, 'register', body));
   await ok(`تفعيل ${uid}`, call('admin1', 'admin/user', { uid, status: 'active' }, envPush));
 }
@@ -555,7 +555,7 @@ const paxDrivers = {
   drvM: { role: 'driver', name: 'سواق ميكروباص', phone: '01055556666', nationalId: '28801011234567', vehicleType: 'microbus' },
 };
 for (const [uid, p] of Object.entries(paxDrivers)) {
-  await ok(`تسجيل ${uid}`, call(uid, 'register', { ...p, idRef: await up(uid, 'id'), licenseRef: await up(uid, 'license'), vehicleRegRef: await up(uid, 'vehicle'), vehiclePhotoRef: await up(uid, 'vehiclePhoto') }));
+  await ok(`تسجيل ${uid}`, call(uid, 'register', { ...p, idRef: await up(uid, 'id'), idBackRef: await up(uid, 'idBack'), licenseRef: await up(uid, 'license'), vehicleRegRef: await up(uid, 'vehicle'), vehiclePhotoRef: await up(uid, 'vehiclePhoto') }));
   await ok(`تفعيل ${uid}`, call('admin1', 'admin/user', { uid, status: 'active' }));
   tokens[uid] = `tok-${uid}-gggggggggggggggggggggggg`; await ok('جهاز', call(uid, 'push/register', { token: tokens[uid] }, envPush));
 }
@@ -1049,7 +1049,7 @@ console.log('\n— الإلغاء برسوم والبلاغات والطوارئ
 {
   clearRl();
   const regOk = async (uid, person, extra = {}) => {
-    const p = { ...person, idRef: await up(uid, 'id'), ...extra };
+    const p = { ...person, idRef: await up(uid, 'id'), ...(person.role === 'driver' ? { idBackRef: await up(uid, 'idBack') } : {}), ...extra };
     return ok(`تسجيل ${uid}`, call(uid, 'register', p));
   };
   const settings = (o) => FS.put('settings/pricing', { v: JSON.stringify(o) });
@@ -1200,9 +1200,7 @@ console.log('\n— الإلغاء برسوم والبلاغات والطوارئ
   FS.put('settings/pricing', { v: JSON.stringify({}) }); // الافتراضي: العميل بيتفعّل تلقائياً
   const regCo = async (uid, extra = {}) => ({ role: 'driver', accountType: 'company', companyName: 'شركة النيل للشحن', vehicleType: 'truck', name: 'مدير الشركة', phone: '01077770001', nationalId: '29001011777701', idRef: await up(uid, 'id'), selfieRef: await up(uid, 'vehiclePhoto'), vehicleRegRef: await up(uid, 'vehicle'), vehiclePhotoRef: await up(uid, 'vehiclePhoto'), fleetSize: 3, ...extra });
   const co1 = await regCo('comp1'); // رفع واحد بس (فيه حد لعدد الرفع للمستخدم)
-  await bad('شركة من غير سيلفي مع البطاقة', call('comp1', 'register', { ...co1, selfieRef: undefined }), 400, 'bad_file');
-  await bad('شركة من غير استمارة مركبة', call('comp1', 'register', { ...co1, vehicleRegRef: undefined }), 400, 'bad_file');
-  await bad('شركة من غير صورة مركبة', call('comp1', 'register', { ...co1, vehiclePhotoRef: undefined }), 400, 'bad_file');
+  await bad('شركة من غير أي إثبات (بطاقة أو سجل أو بطاقة ضريبية أو غيره)', call('comp1', 'register', { ...co1, idRef: undefined }), 400, 'missing_docs'); // السيلفي والاستمارة وصورة المركبة بقوا اختياريين (الأدمن يحدد): الإثبات هو المطلوب بس
   await bad('شركة من غير عدد مركبات', call('comp1', 'register', { ...co1, fleetSize: undefined }), 400, 'bad_input');
   await bad('شركة من غير اسم', call('comp1', 'register', { ...co1, companyName: '' }), 400, 'bad_input');
   await ok('تسجيل شركة شحن', call('comp1', 'register', co1));
@@ -1314,7 +1312,7 @@ console.log('\n— الإلغاء برسوم والبلاغات والطوارئ
   await ok('الأدمن يحفظ بيانات الشركة', call('admin1', 'admin/settings/save', { ...cur, company: { name: 'شركة النيل', about: 'نبذة تجريبية', phone: '01000000000', whatsapp: '+201000000000', email: 'info@example.com', address: 'القاهرة', hours: '9 ص - 5 م', facebook: 'https://facebook.com/x', instagram: '', tiktok: '', youtube: '' } }));
   const a1 = await about();
   check('بيانات الشركة اتحفظت وبتظهر للزوار', a1.company.name === 'شركة النيل' && a1.company.phone === '01000000000' && a1.company.facebook === 'https://facebook.com/x');
-  check('/api/about بيرجّع بيانات الشركة بس (من غير أسرار الإعدادات)', Object.keys(a1).sort().join() === 'company,status' && !JSON.stringify(a1).includes('commission'));
+  check('/api/about بيرجّع بيانات الشركة + المستندات المطلوبة للتسجيل بس (من غير أسرار الإعدادات)', Object.keys(a1).sort().join() === 'company,docs,status' && !JSON.stringify(a1).includes('commission') && ['required', 'optional', 'off'].includes(a1.docs.driver.idBack) && a1.docs.company.proof === 'required');
   await ok('طول النبذة محدود', call('admin1', 'admin/settings/save', { ...cur, company: { name: 'ن', about: 'ا'.repeat(2000) } }));
   check('النبذة اتقصّت لـ 800', (await about()).company.about.length === 800);
   await ok('نرجّع الإعدادات', call('admin1', 'admin/settings/save', cur));

@@ -1,4 +1,5 @@
 import { HttpError } from './core.js';
+import { normDocs, cleanDocsInput, DEFAULT_DRIVER_DOCS, DEFAULT_COMPANY_DOCS, IND_DOCS, CO_DOCS } from './docs.js';
 import { F } from './db.js';
 import { trustOf, DEFAULT_TRUST } from './trust.js';
 import { cleanSite, SITE_DEFAULTS } from '../../public/js/landing-content.js';
@@ -24,6 +25,7 @@ export const DEFAULTS = {
   minWithdraw: 100,        // أقل مبلغ سحب
   testPayments: true, // وضع الدفع التجريبي: العميل يقدر يتخطى الدفع الحقيقي (للتجربة). الأدمن يقفله من الإعدادات قبل الإطلاق.
   autoApproveCustomers: true, // العميل بيتفعّل تلقائياً (الأدمن يقدر يقفلها من الإعدادات)؛ السواق دايماً مراجعة يدوية
+  driverDocs: DEFAULT_DRIVER_DOCS, companyDocs: DEFAULT_COMPANY_DOCS, // مستندات توثيق السواق/الشركة: لكل مستند «required» أو «optional» أو «off» (الأدمن بيحددها)
   // إلغاء العميل بعد قبول سواق على طلب مدفوع: نسبة تعويض للسواق + نسبة للمنصة، والباقي يرجع للعميل (% من سعر الطلب)
   cancelPaidDriverPct: 10, cancelPaidPlatformPct: 5,          // السواق قبل ولسه ما بدأش الطريق
   cancelHeadingDriverPct: 30, cancelHeadingPlatformPct: 10,   // السواق في الطريق للاستلام
@@ -158,6 +160,7 @@ export async function loadSettings(env) {
     minWithdraw: num(d.minWithdraw, D.minWithdraw, 1),
     testPayments: typeof d.testPayments === 'boolean' ? d.testPayments : D.testPayments,
     autoApproveCustomers: typeof d.autoApproveCustomers === 'boolean' ? d.autoApproveCustomers : D.autoApproveCustomers,
+    driverDocs: normDocs(d.driverDocs, DEFAULT_DRIVER_DOCS, IND_DOCS), companyDocs: normDocs(d.companyDocs, DEFAULT_COMPANY_DOCS, CO_DOCS),
     prepaidGraceMin: Math.floor(num(d.prepaidGraceMin, D.prepaidGraceMin, 0, 1440)),
     ...(() => { // نسب الإلغاء: كل مرحلة مجموعها لا يتعدى 100%
       const pair = (dk, pk) => { const dp = num(d[dk], D[dk], 0, 100); return [dp, Math.min(num(d[pk], D[pk], 0, 100), 100 - dp)]; };
@@ -311,6 +314,7 @@ export function sanitizeSettings(b) {
     geofenceMeters: n(b.geofenceMeters, 0, 100000), maxCancellations: Math.floor(n(b.maxCancellations, 1, 1000)), latePointsLimit: Math.floor(n(b.latePointsLimit ?? 5, 0, 1000)), valueGuardOn: b.valueGuardOn === true, valueGuardFrom: Math.floor(n(b.valueGuardFrom ?? 20000, 1, 1e9)), minWithdraw: Math.floor(n(b.minWithdraw, 1, 1e7)),
     testPayments: b.testPayments === true,
     autoApproveCustomers: b.autoApproveCustomers === true,
+    driverDocs: cleanDocsInput(b.driverDocs, DEFAULT_DRIVER_DOCS, IND_DOCS, bad), companyDocs: cleanDocsInput(b.companyDocs, DEFAULT_COMPANY_DOCS, CO_DOCS, bad),
     prepaidGraceMin: Math.floor(n(b.prepaidGraceMin ?? 30, 0, 1440)),
     ...(() => {
       const one = (dk, pk, dd, pd) => { const dp = n(b[dk] ?? dd, 0, 100), pp = n(b[pk] ?? pd, 0, 100); if (dp + pp > 100) throw bad(); return { [dk]: dp, [pk]: pp }; };

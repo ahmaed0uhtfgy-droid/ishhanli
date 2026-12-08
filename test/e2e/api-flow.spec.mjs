@@ -27,7 +27,7 @@ test('تسجيل عميل وسواق', async () => {
   const idc = await call(cust, 'files/upload', { kind: 'id', data: JPEG }); expect(idc.status).toBe(200);
   expect((await call(cust, 'register', { role: 'customer', name: 'عميل اختبار', phone: '01011112222', idRef: idc.ref })).status).toBe(200);
   const f = async (k) => (await call(drv, 'files/upload', { kind: k, data: JPEG })).ref;
-  const reg = await call(drv, 'register', { role: 'driver', name: 'سواق اختبار', phone: '01233334444', nationalId: '28501011234567', vehicleType: 'pickup', idRef: await f('id'), licenseRef: await f('license'), vehicleRegRef: await f('vehicle'), vehiclePhotoRef: await f('vehiclePhoto') });
+  const reg = await call(drv, 'register', { role: 'driver', name: 'سواق اختبار', phone: '01233334444', nationalId: '28501011234567', vehicleType: 'pickup', idRef: await f('id'), idBackRef: await f('idBack'), licenseRef: await f('license'), vehicleRegRef: await f('vehicle'), vehiclePhotoRef: await f('vehiclePhoto') });
   expect(reg.status).toBe(200);
   expect((await call(cust, 'me')).profile.status).toBe('active');
   expect((await call(drv, 'me')).profile.status).toBe('pending');

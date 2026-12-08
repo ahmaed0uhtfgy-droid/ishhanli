@@ -71,6 +71,7 @@ export function rateTakeMem(uid, windowMs, max, code = 'too_many_requests') {
 export const _memHitsReset = () => memHits.clear(); // للاختبارات بس
 
 // ---------- تحويل الصفوف ----------
+const parseObj = (s) => { try { const o = JSON.parse(s || 'null'); return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch { return null; } };
 const parseArr = (s) => { try { const a = JSON.parse(s || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
 export const userOut = (r) => r && ({
   id: r.uid, uid: r.uid, role: r.role, status: r.status, statusReason: r.status_reason, name: r.name, phone: r.phone, email: r.email,
@@ -80,6 +81,7 @@ export const userOut = (r) => r && ({
   pwaSeenAt: r.pwa_seen_at || 0, profileEditedAt: r.profile_edited_at || 0, profileEditDays: r.profile_edit_days ?? null, createdAt: r.created_at,
   fineDue: r.fine_due || 0, cpOrders: Math.max(0, r.cp_orders || 0), referralCode: r.referral_code || null, referredBy: r.referred_by || null, totpEnabled: !!r.totp_enabled,
   accountType: r.account_type || 'individual', companyName: r.company_name || null, commercialRegRef: r.commercial_reg_ref || null, taxCardRef: r.tax_card_ref || null, selfieRef: r.selfie_ref || null, fleetSize: r.fleet_size || null,
+  idBackRef: r.id_back_ref || null, otherProofRef: r.other_proof_ref || null, docsReview: parseObj(r.docs_review), // توثيق المستندات: حالة كل مستند (قيد المراجعة/مقبول/مرفوض)
 });
 // سواق تابع لشركة شحن: بياناته (بطاقة/رخصة/لوحة) بتتسجّل عشان لو الشحنة اتلفت أو اتسرقت يبقى معروف مين استلمها
 export const fleetOut = (r) => ({

@@ -1,5 +1,6 @@
 import { vehicleSelect, wireVehicleSelect } from '../vpicker.js';
 import { attachDocCheck } from '../docCheck.js';
+import { docSpecs, missingDocs, DOC_DEFAULTS } from '../docs-ui.js';
 import { auth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, deleteUser, RecaptchaVerifier, linkWithPhoneNumber, GoogleAuthProvider, signInWithPopup, signInWithRedirect, popupResolver, markRedirect } from '../firebase.js';
 import { api, poll } from '../api.js';
 import { gpoll } from '../sync.js';
@@ -100,18 +101,15 @@ export function renderRegister(el, query) {
       ${needsAccount ? html`<div class="grid-2">
         <label class="f">${t('auth.email')}<input type="email" name="email" autocomplete="email" required></label>
         <label class="f">${t('auth.password')}<input type="password" name="password" autocomplete="new-password" minlength="6" required></label></div>` : ''}
-      <div id="idBox" hidden>${file('idFile', 'auth.idPhoto', false)}</div>
       <div id="driverOnly" class="stack" hidden>
         ${vehicleSelect('vehicleType', VEHICLES)}
         <label class="row" hidden><input type="checkbox" name="isCompany"> <span>${t('auth.asCompany')}</span></label>
         <div id="companyOnly" class="stack" hidden>
           <label class="f">${t('auth.companyName')}<input name="companyName" maxlength="80"></label>
           <label class="f">${t('auth.fleetSize')}<input name="fleetSize" type="number" inputmode="numeric" min="1" max="500" step="1"></label>
-          ${file('selfieFile', 'auth.selfieId', false)}
-          ${file('commercialRegFile', 'auth.officialDoc', false)}
           <p class="hint">${t('auth.companyHint')}</p>
         </div>
-        <div id="indivDocs" class="stack">${file('licenseFile', 'auth.license', false)}${file('vehicleRegFile', 'auth.vehicleReg', false)}${file('vehiclePhotoFile', 'auth.vehiclePhoto', false)}</div>
+        <div id="docsBox" class="stack"></div>
         <p class="hint">${t('auth.driverReview')}</p>
       </div>
       <label class="row"><input type="checkbox" name="terms" required> <span>${t('auth.terms')}</span></label>
@@ -125,9 +123,16 @@ export function renderRegister(el, query) {
   const f = $('#f', el), err = $('#err', el);
   if (needsAccount) $('#gbtn', el).addEventListener('click', () => googleSignIn($('#gbtn', el), err));
   const isCo = () => role === 'driver' && f.isCompany.checked;
-  const paint = () => { el.querySelectorAll('[data-role]').forEach((b) => b.classList.toggle('on', b.dataset.role === 'company' ? isCo() : b.dataset.role === role && !isCo())); $('#driverOnly', el).hidden = role !== 'driver'; $('#nidBox', el).hidden = role !== 'driver'; $('#idBox', el).hidden = role !== 'driver'; $('#companyOnly', el).hidden = !isCo(); };
+  // المستندات المطلوبة بتجي من إعدادات الأدمن (/api/about). لحد ما توصل بنعرض الافتراضي، ولو فشل الطلب بنكمّل بيه (السيرفر هو اللي بيفرض)
+  let docsCfg = DOC_DEFAULTS;
+  const paintDocs = () => {
+    const specs = docSpecs(docsCfg, isCo()), hasProof = specs.some((d) => d.group === 'proof');
+    render($('#docsBox', el), html`${hasProof ? html`<p class="hint">${t('auth.proofHint')}</p>` : ''}${specs.map((d) => html`<label class="f">${t(d.label)}${d.group ? '' : d.state === 'required' ? ' *' : ` (${t('auth.optional')})`}<input type="file" name="${d.file}" accept="image/*"></label>`)}`);
+  };
+  fetch('/api/about').then((r) => r.json()).then((j) => { if (j?.docs) { docsCfg = j.docs; paintDocs(); } }).catch(() => {});
+  const paint = () => { el.querySelectorAll('[data-role]').forEach((b) => b.classList.toggle('on', b.dataset.role === 'company' ? isCo() : b.dataset.role === role && !isCo())); $('#driverOnly', el).hidden = role !== 'driver'; $('#nidBox', el).hidden = role !== 'driver'; $('#companyOnly', el).hidden = !isCo(); paintDocs(); };
   f.isCompany.addEventListener('change', paint);
-  attachDocCheck(f, { idFile: 'id', licenseFile: 'license', vehicleRegFile: 'vehicle', commercialRegFile: 'company' }); // السيلفي مش بيتفحص (فحص المستندات بيرفض صور الوش)
+  attachDocCheck(f, { idFile: 'id', idBackFile: 'id', licenseFile: 'license', vehicleRegFile: 'vehicle', commercialRegFile: 'company' }); // السيلفي مش بيتفحص (فحص المستندات بيرفض صور الوش)
   el.addEventListener('click', (e) => { const b = e.target.closest('[data-role]'); if (b) { const co = b.dataset.role === 'company'; role = co ? 'driver' : b.dataset.role; f.isCompany.checked = co; paint(); } });
   if (query.get('role') === 'company') f.isCompany.checked = true; // رابط «سجّل كشركة شحن» من صفحة الشركات
   paint();
@@ -136,9 +141,8 @@ export function renderRegister(el, query) {
   f.addEventListener('submit', (e) => {
     e.preventDefault(); err.textContent = '';
     if (!f.terms.checked) { err.textContent = t('err.terms'); return; }
-    if (isCo()) { const fs = Math.floor(+f.fleetSize.value); if (f.companyName.value.trim().length < 2 || !(fs >= 1 && fs <= 500) || !(f.selfieFile.files[0] && f.vehicleRegFile.files[0] && f.vehiclePhotoFile.files[0])) { err.textContent = t('err.companyDocs'); return; } }
-    else if (role === 'driver' && !(f.licenseFile.files[0] && f.vehicleRegFile.files[0] && f.vehiclePhotoFile.files[0])) { err.textContent = t('err.driverDocs'); return; }
-    if (role === 'driver' && !f.idFile.files[0]) { err.textContent = t('err.bad_file'); return; }
+    if (isCo()) { const fs = Math.floor(+f.fleetSize.value); if (f.companyName.value.trim().length < 2 || !(fs >= 1 && fs <= 500)) { err.textContent = t('err.companyInfo'); return; } }
+    if (role === 'driver' && missingDocs(docSpecs(docsCfg, isCo()), (n) => !!f.elements[n]?.files?.[0]).length) { err.textContent = t('err.missing_docs'); return; }
     busy($('#submit', el), async () => {
       const say = (k) => { $('#progress', el).textContent = t(k); };
       state.registering = true; let created = false;
@@ -149,20 +153,8 @@ export function renderRegister(el, query) {
         const ref = String(f.referral.value || '').trim(); if (ref) body.referral = ref; // كود إحالة (اختياري)
         if (role === 'driver') {
           body.nationalId = f.nationalId.value; body.vehicleType = f.vehicleType.value;
-          body.idRef = await uploadImage(f.idFile.files[0], 'id');
-          if (isCo()) { // شركة شحن: مستنداتها بدل مستندات السواق الفرد
-            body.accountType = 'company'; body.companyName = f.companyName.value.trim();
-            body.fleetSize = Math.floor(+f.fleetSize.value);
-            body.selfieRef = await uploadImage(f.selfieFile.files[0], 'vehiclePhoto'); // سيلفي مع البطاقة
-            if (f.commercialRegFile.files[0]) body.commercialRegRef = await uploadImage(f.commercialRegFile.files[0], 'company'); // مستند رسمي اختياري
-            if (f.licenseFile.files[0]) body.licenseRef = await uploadImage(f.licenseFile.files[0], 'license');
-            body.vehicleRegRef = await uploadImage(f.vehicleRegFile.files[0], 'vehicle');
-            body.vehiclePhotoRef = await uploadImage(f.vehiclePhotoFile.files[0], 'vehiclePhoto');
-          } else {
-            body.licenseRef = await uploadImage(f.licenseFile.files[0], 'license');
-            body.vehicleRegRef = await uploadImage(f.vehicleRegFile.files[0], 'vehicle');
-            body.vehiclePhotoRef = await uploadImage(f.vehiclePhotoFile.files[0], 'vehiclePhoto');
-          }
+          for (const d of docSpecs(docsCfg, isCo())) { const inp = f.elements[d.file]; if (inp?.files?.[0]) body[d.body] = await uploadImage(inp.files[0], d.kind); } // مستندات حسب إعدادات الأدمن
+          if (isCo()) { body.accountType = 'company'; body.companyName = f.companyName.value.trim(); body.fleetSize = Math.floor(+f.fleetSize.value); } // شركة شحن: بتتعامل كسواق بمستندات الشركة
         }
         if (APP.phoneOTP && !auth.currentUser.phoneNumber) await verifyPhone(String(f.phone.value).replace(/\D/g, ''));
         say('auth.saving');

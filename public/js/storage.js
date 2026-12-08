@@ -3,7 +3,7 @@ import { api } from './api.js';
 import { checkSource } from './docCheck.js';
 
 // حجم/جودة الصورة حسب النوع: المستندات محتاجة وضوح، وصور الشحنة أخف عشان قاعدة D1 المجانية حدها 500MB
-const PROFILE = { id: [1280, 0.7], license: [1280, 0.7], vehicle: [1280, 0.7], company: [1280, 0.7], payment: [1280, 0.7], vehiclePhoto: [1024, 0.62], cargo: [1024, 0.62], handover: [1024, 0.62], evidence: [1024, 0.62] };
+const PROFILE = { id: [1280, 0.7], idBack: [1280, 0.7], selfie: [1024, 0.62], license: [1280, 0.7], vehicle: [1280, 0.7], company: [1280, 0.7], payment: [1280, 0.7], vehiclePhoto: [1024, 0.62], cargo: [1024, 0.62], handover: [1024, 0.62], evidence: [1024, 0.62] };
 
 export async function compress(file, maxDim, quality) {
   const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);

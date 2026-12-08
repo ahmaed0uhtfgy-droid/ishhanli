@@ -3,6 +3,7 @@
 import { HttpError, verifyIdToken, newId } from '../_lib/core.js';
 import { F, STAMP_KINDS, STAMP_PATH, now, rateLimit, rateTake, rateTakeMem, walletCredit, walletTx, userOut, fleetOut, withdrawalOut, txOut, disputeOut, loadOrder, hydrateOrder, orderUpdate, orderOut, auditLog } from '../_lib/db.js';
 import { randomBase32, totpMatch, otpauthURL } from '../_lib/totp.js';
+import { collectDocs } from '../_lib/docs.js';
 import { loadSettings, clearSettingsCache, sanitizeSettings, distanceKm, calcPrice, calcPassengerPrice, effectiveCommissionPct, canServe, cancelSplit, couponDiscount, haversineM, split, dueOf, lateKinds, guardOf, codPeriodOf, codPeriodBounds, codSplit, codStatements, codBlocked } from '../_lib/logic.js';
 import { cpOn, cpBlocked, cfOn, cfBlocked, cfDue, dcDue, dcBlocked, dcPayable, dcFeesOn, dcFixedFee, kmFeeOf, vehicleOfSize, fineCredit } from '../_lib/logic.js';
 import { saveFile, ownFiles, readFile } from '../_lib/files.js';
@@ -500,26 +501,23 @@ const ROUTES = {
     const nid = role === 'driver' ? String(body.nationalId ?? '').replace(/\D/g, '') : ''; // الرقم القومي للسواق/الشركة بس — العميل مش بيكتبه
     if (role === 'driver' && !/^[23]\d{13}$/.test(nid)) throw new HttpError(400, 'bad_national_id');
     const name = str(body.name, 2, 80), area = str(body.area ?? '', 0, 60), lang = body.lang === 'en' ? 'en' : 'ar';
-    const driver = role === 'driver', refs = driver ? { id: fileRef(body.idRef) } : {}; // صورة البطاقة للسواق/الشركة بس
+    const driver = role === 'driver';
     const company = driver && body.accountType === 'company'; // شركة شحن: بتتعامل كسواق، لكن بمستندات الشركة، وسواقينها بيتسجّلوا لاحقاً
-    let vehicleType = null, companyName = null, fleetSize = null;
+    const s = await loadSettings(env);
+    let refs = {}, docsReview = null, vehicleType = null, companyName = null, fleetSize = null;
     if (driver) {
       vehicleType = str(body.vehicleType, 2, 40);
       if (company) {
         companyName = str(body.companyName, 2, 80);
-        // شركة الشحن: بطاقة المسؤول (فوق) + سيلفي معاها + استمارة وصورة لمركبة واحدة على الأقل + عدد المركبات. السجل التجاري والبطاقة الضريبية ما بقوش مطلوبين (مستند رسمي اختياري بس)
-        refs.selfie = fileRef(body.selfieRef); refs.vehicleReg = fileRef(body.vehicleRegRef); refs.vehiclePhoto = fileRef(body.vehiclePhotoRef);
         fleetSize = Math.floor(Number(body.fleetSize)); if (!(fleetSize >= 1 && fleetSize <= 500)) throw new HttpError(400, 'bad_input');
-        if (body.commercialRegRef) refs.company = fileRef(body.commercialRegRef);
-        if (body.taxCardRef) refs.tax = fileRef(body.taxCardRef);
-        if (body.licenseRef) refs.license = fileRef(body.licenseRef);
-      } else { refs.license = fileRef(body.licenseRef); refs.vehicleReg = fileRef(body.vehicleRegRef); refs.vehiclePhoto = fileRef(body.vehiclePhotoRef); }
+      }
+      // المستندات المطلوبة بتتحدد من إعدادات الأدمن (driverDocs / companyDocs). الشركة: بطاقة المسؤول أو أي إثبات يكفي
+      ({ refs, review: docsReview } = collectDocs(body, s, company ? 'company' : 'individual', fileRef));
     }
     await ownFiles(env, uid, Object.values(refs));
     const ids = [`phone_${phone}`, ...(nid ? [`nid_${nid}`] : [])];
     if ((await F.getMany(env, 'blacklist', ids)).some(Boolean)) throw new HttpError(403, 'blacklisted');
     if ((await F.getMany(env, 'uniq', ids)).some(Boolean)) throw new HttpError(409, 'duplicate');
-    const s = await loadSettings(env);
     const status = role === 'customer' && s.autoApproveCustomers ? 'active' : 'pending';
     // كود الإحالة: مشتق من uid (8 حروف) — يتشاركه المستخدم مع غيره.
     const refCode = String(uid).replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase();
@@ -532,9 +530,9 @@ const ROUTES = {
     }
     const writes = [
       F.create(`users/${uid}`, {
-        uid, role, status, status_reason: null, name, phone, email: token.email ?? null, national_id: nid || null, area, lang, id_ref: refs.id ?? null, license_ref: refs.license ?? null,
+        uid, role, status, status_reason: null, name, phone, email: token.email ?? null, national_id: nid || null, area, lang, id_ref: refs.idFront ?? null, id_back_ref: refs.idBack ?? null, license_ref: refs.license ?? null,
         vehicle_reg_ref: refs.vehicleReg ?? null, vehicle_photo_ref: refs.vehiclePhoto ?? null, vehicle_type: vehicleType, phone_verified: !!token.phone_number,
-        account_type: company ? 'company' : 'individual', company_name: companyName, fleet_size: fleetSize, selfie_ref: refs.selfie ?? null, commercial_reg_ref: refs.company ?? null, tax_card_ref: refs.tax ?? null,
+        account_type: company ? 'company' : 'individual', company_name: companyName, fleet_size: fleetSize, selfie_ref: refs.selfie ?? null, commercial_reg_ref: refs.commercialReg ?? null, tax_card_ref: refs.taxCard ?? null, other_proof_ref: refs.otherProof ?? null, docs_review: docsReview ? JSON.stringify(docsReview) : null,
         rating_sum: 0, rating_count: 0, completed_orders: 0, cancel_count: 0, reviewed_by: null, reviewed_at: null, created_at: now(),
         referral_code: refCode, referred_by: referrer ? referrer.uid : null,
       }),
@@ -2709,8 +2707,8 @@ const ROUTES = {
 
   async 'admin/settings/save'(c) {
     const admin = await need(c, ['admin']);
-    const clean = sanitizeSettings(c.body);
     const prev = await loadSettings(c.env);
+    const clean = sanitizeSettings({ driverDocs: prev.driverDocs, companyDocs: prev.companyDocs, ...c.body }); // لو الواجهة ما بعتتش مستندات التوثيق: نحافظ على اللي محفوظ بدل ما ترجع للافتراضي
     if (clean.dcEnabled !== prev.dcEnabled) { // تبديل نظام الدفع: ممنوع وفي فلوس/عمليات معلّقة على النظام الحالي
       const open = clean.dcEnabled
         ? (await Promise.all([F.count(c.env, 'orders', { eq: { escrow_status: 'held' } }), F.count(c.env, 'withdrawals', { eq: { status: 'pending' } }), F.count(c.env, 'disputes', { eq: { status: 'open' } }), F.count(c.env, 'refunds', { eq: { status: 'pending' } })])).reduce((a, b) => a + b, 0)
@@ -2889,7 +2887,9 @@ export async function onRequest({ request, env, params, waitUntil }) {
     if (!env.FIREBASE_SERVICE_ACCOUNT) throw new HttpError(500, 'missing_service_account');
     if (request.method === 'POST' && route === 'track') return publicTrack(request, env); // من غير تسجيل دخول (محمي بالرمز العشوائي + حد محاولات بالـIP)
     if (request.method === 'GET' && route === 'about') { // بيانات الشركة للصفحة الرئيسية العامة (من غير تسجيل دخول): الحقول دي بس
-      return new Response(JSON.stringify({ company: (await loadSettings(env)).company }), { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=120' } });
+      const st = await loadSettings(env);
+      return new Response(JSON.stringify({ company: st.company, docs: { driver: st.driverDocs, company: st.companyDocs } }), { // docs = المستندات المطلوبة للتسجيل (الفورم بيعرضها حسب إعداد الأدمن)
+         headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=120' } });
     }
     if (route === 'blog/cron' && (request.method === 'POST' || request.method === 'GET')) { // تشغيل خارجي بمفتاح (اختياري: cron-job.org مثلاً): هيدر x-cron-key = BLOG_CRON_KEY
       const k = request.headers.get('x-cron-key') || '';

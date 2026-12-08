@@ -37,7 +37,7 @@ describe('التوثيق (JWT)', () => {
 
 describe('الطرق والمسارات', () => {
   it('health عام وGET فقط', async () => { expect((await h.raw('health', { method: 'GET' })).status).toBe(200); });
-  it('about عام ومفيهوش بيانات حساسة', async () => { const r = await h.raw('about', { method: 'GET' }); expect(r.status).toBe(200); expect(Object.keys(r.json)).toEqual(['company']); expect(r.text).not.toMatch(/private_key|FIREBASE_SERVICE/); });
+  it('about عام ومفيهوش بيانات حساسة', async () => { const r = await h.raw('about', { method: 'GET' }); expect(r.status).toBe(200); expect(Object.keys(r.json)).toEqual(['company', 'docs']); expect(Object.values(r.json.docs.driver).every((v) => ['required', 'optional', 'off'].includes(v))).toBe(true); /* docs = المستندات المطلوبة للتسجيل (حالات بس) */ expect(r.text).not.toMatch(/private_key|FIREBASE_SERVICE/); });
   it('أفعال غير مسموحة → 405', async () => { for (const m of ['PUT', 'DELETE', 'PATCH']) expect((await h.raw('me', { method: m, token: await h.idToken('cust1') })).status).toBe(405); });
   it('GET على مسار عادي → 405', async () => { expect((await h.raw('settings', { method: 'GET', token: await h.idToken('cust1') })).status).toBe(405); });
   it('مسارات مجهولة وخصائص prototype → 404', async () => { for (const r of ['nope', 'constructor', '__proto__', 'toString', 'hasOwnProperty', 'admin', 'admin/', '../etc/passwd']) expect((await h.raw(r, { token: await h.idToken('cust1') })).status, r).toBe(404); });

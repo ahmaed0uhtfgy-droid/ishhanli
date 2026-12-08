@@ -3,7 +3,7 @@
 // الأعتاب محافظة عن قصد عشان نتجنب رفض صورة سليمة.
 import { toast, errMsg } from './ui.js';
 
-export const DOC_KINDS = new Set(['id', 'license', 'vehicle', 'company']);
+export const DOC_KINDS = new Set(['id', 'idBack', 'license', 'vehicle', 'company']);
 
 /** مقاييس الصورة من بكسلات RGBA (دالة نقية — قابلة للاختبار) */
 export function analyzePixels(d, w, h) {
