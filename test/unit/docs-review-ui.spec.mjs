@@ -58,3 +58,24 @@ describe('تطابق الواجهة مع السيرفر (docsGate = missingForAc
   });
   it('reviewState: مستند مش مسموح لنوع الحساب = null', () => { expect(reviewState({}, false, 'commercialReg')).toBeNull(); expect(reviewState({}, true, 'idBack')).toBeNull(); expect(reviewState({}, true, 'license')).toBe('optional'); });
 });
+
+import { driverDocRows, DOC_KIND } from '../../public/js/docs-ui.js';
+describe('driverDocRows (شاشة السواق المعلّق)', () => {
+  const U2 = (o) => ({ accountType: 'individual', idRef: 'fs:a', idBackRef: 'fs:b', licenseRef: 'fs:c', vehiclePhotoRef: 'fs:d', ...o });
+  it('الرفع متاح للمرفوض والناقص بس؛ قيد المراجعة والمقبول لأ', () => {
+    const rows = driverDocRows(U2({ vehiclePhotoRef: null, docsReview: { idFront: { status: 'rejected', reason: 'x' }, idBack: { status: 'approved' }, license: { status: 'pending' } } }), {});
+    const by = Object.fromEntries(rows.map((r) => [r.key, r.canUpload]));
+    expect(by).toEqual({ idFront: true, idBack: false, license: false, vehiclePhoto: true });
+  });
+  it('نوع الملف صح لكل مستند (بيتبعت لـuploadImage)', () => {
+    const rows = driverDocRows(U2({ vehiclePhotoRef: null, docsReview: { idFront: { status: 'rejected', reason: 'x' } } }), {});
+    expect(rows.find((r) => r.key === 'idFront').kind).toBe('id'); expect(rows.find((r) => r.key === 'vehiclePhoto').kind).toBe('vehiclePhoto');
+    expect(DOC_KIND.commercialReg).toBe('company'); expect(DOC_KIND.vehicleReg).toBe('vehicle');
+  });
+  it('شركة من غير إثبات: صف «إثبات» بيرفع بطاقة (idFront)', () => {
+    const r = driverDocRows({ accountType: 'company' }, {})[0]; expect(r).toMatchObject({ key: 'proof', canUpload: true, uploadKey: 'idFront', kind: 'id' });
+  });
+  it('مستند مطلوب من الأدمن (requested) متاح رفعه', () => {
+    const r = driverDocRows(U2({ vehiclePhotoRef: null, docsReview: { vehiclePhoto: { status: 'requested' } } }), {}).find((x) => x.key === 'vehiclePhoto'); expect(r.canUpload).toBe(true);
+  });
+});

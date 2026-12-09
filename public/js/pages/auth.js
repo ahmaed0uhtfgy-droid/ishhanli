@@ -1,14 +1,14 @@
 import { vehicleSelect, wireVehicleSelect } from '../vpicker.js';
 import { attachDocCheck } from '../docCheck.js';
-import { docSpecs, missingDocs, DOC_DEFAULTS } from '../docs-ui.js';
+import { docSpecs, missingDocs, DOC_DEFAULTS, driverDocRows } from '../docs-ui.js';
 import { auth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, deleteUser, RecaptchaVerifier, linkWithPhoneNumber, GoogleAuthProvider, signInWithPopup, signInWithRedirect, popupResolver, markRedirect } from '../firebase.js';
 import { api, poll } from '../api.js';
 import { gpoll } from '../sync.js';
 import { APP } from '../config.js';
 import { state } from '../state.js';
-import { t, getLang } from '../i18n.js';
-import { $, html, render, toast, errMsg, busy, promptDialog } from '../ui.js';
-import { uploadImage } from '../storage.js';
+import { t, getLang, registerRows } from '../i18n.js';
+import { $, html, raw, render, toast, errMsg, busy, promptDialog } from '../ui.js';
+import { uploadImage, hydrate, imgTag } from '../storage.js';
 
 // تسجيل الدخول بجوجل: نافذة منبثقة، ولو المتصفح منعها (غالباً موبايل) بنحوّل لإعادة توجيه. الحساب الجديد بيروح لصفحة «أكمل بياناتك».
 const GOOGLE_BTN = () => html`<button class="btn ghost block" type="button" id="gbtn"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true" style="vertical-align:middle;margin-inline-end:.5rem"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.4-4.1 7-10.1 7-17.6z"/><path fill="#FBBC05" d="M10.5 28.7A14.5 14.5 0 0 1 9.5 24c0-1.6.3-3.2.8-4.7l-7.9-6.1A24 24 0 0 0 0 24c0 3.9.9 7.5 2.6 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.9 2.3-8.3 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>${t('auth.google')}</button>`;
@@ -175,14 +175,55 @@ export function renderRegister(el, query) {
   return () => {};
 }
 
+registerRows([
+  ['dd.title', 'حالة مستنداتك', 'Your documents'], ['dd.hint', 'الإدارة بتراجع كل مستند. لو مستند اترفض أو مطلوب، ارفع بديل من هنا.', 'Our team reviews each document. If one is rejected or requested, upload a replacement here.'],
+  ['dd.req', 'مطلوب', 'Required'], ['dd.opt', 'اختياري', 'Optional'], ['dd.reason', 'السبب', 'Reason'], ['dd.upload', 'رفع بديل', 'Upload replacement'], ['dd.uploadNew', 'رفع المستند', 'Upload document'],
+  ['dd.proof', 'إثبات (بطاقة أو سجل تجاري أو أي إثبات)', 'Proof (ID, commercial register or any proof)'], ['dd.sent', 'اتبعت للمراجعة', 'Sent for review'],
+  ['dd.st.approved', 'مقبول', 'Approved'], ['dd.st.pending', 'قيد المراجعة', 'Under review'], ['dd.st.rejected', 'مرفوض', 'Rejected'], ['dd.st.requested', 'مطلوب منك', 'Requested from you'], ['dd.st.missing', 'ناقص', 'Missing'], ['dd.st.unreviewed', 'قيد المراجعة', 'Under review'],
+  ['err.doc_not_allowed', 'المستند ده مش متاح لنوع الحساب ده أو مقفول من الإعدادات.', 'This document is not available for this account type or is turned off.'],
+  ['err.doc_approved', 'المستند ده اتقبل ومينفعش يتغيّر.', 'This document is approved and cannot be replaced.'], ['err.doc_under_review', 'المستند ده تحت المراجعة. استنى قرار الإدارة.', 'This document is under review. Wait for the decision.'],
+  ['err.bad_doc', 'المستند ده مش معروف.', 'Unknown document.'],
+]);
+
+// مستندات السواق المعلّق: الحالة + السبب + رفع بديل للمرفوض/الناقص/المطلوب (السيرفر بيفرض: driver/doc-upload)
+function driverDocsCard(p) {
+  const rows = driverDocRows(p, state.settings);
+  if (!rows.length) return '';
+  return html`<div class="stack" id="ddbox"><h3>${t('dd.title')}</h3><p class="hint">${t('dd.hint')}</p>
+    ${rows.map((r) => html`<div class="card stack"><div class="row" style="flex-wrap:wrap;gap:.5rem"><b class="grow">${r.key === 'proof' ? t('dd.proof') : t(r.label)}</b>
+      <span class="muted small">${t(r.state === 'required' ? 'dd.req' : 'dd.opt')}</span><span class="stamp s-${r.status === 'approved' ? 'active' : r.status === 'rejected' ? 'banned' : 'pending'}">${t('dd.st.' + r.status)}</span></div>
+      ${r.ref ? html`<div class="photos">${raw(imgTag(r.ref))}</div>` : ''}${r.reason ? html`<p class="small"><b>${t('dd.reason')}:</b> ${r.reason}</p>` : ''}
+      ${r.canUpload ? html`<div><button type="button" class="btn ghost sm" data-pick="${r.uploadKey}">${t(r.ref ? 'dd.upload' : 'dd.uploadNew')}</button>
+        <input type="file" accept="image/*" hidden data-up="${r.uploadKey}" data-kind="${r.kind}"></div>` : ''}</div>`)}
+    <p class="err" id="dderr" role="alert"></p></div>`;
+}
+function wireDriverDocs(el) {
+  const box = $('#ddbox', el); if (!box) return;
+  hydrate(box);
+  box.addEventListener('click', (e) => { const b = e.target.closest('[data-pick]'); if (b) $(`input[data-up="${b.dataset.pick}"]`, box).click(); });
+  box.addEventListener('change', (e) => {
+    const inp = e.target.closest('input[data-up]'); const f = inp?.files?.[0]; if (!f) return;
+    const btn = $(`[data-pick="${inp.dataset.up}"]`, box);
+    busy(btn, async () => {
+      try {
+        const ref = await uploadImage(f, inp.dataset.kind);
+        await api('driver/doc-upload', { doc: inp.dataset.up, ref });
+        toast(t('dd.sent')); state.profile = (await api('me')).profile; window.dispatchEvent(new Event('app:refresh'));
+      } catch (er) { $('#dderr', box).textContent = errMsg(er); } finally { inp.value = ''; }
+    });
+  });
+}
+
 export function renderStatus(el, p) {
   const s = p.status, drv = p.role === 'driver' && s === 'pending'; // السواق المعلّق: رسالة أوضح بتقوله مستنيين إيه
   render(el, html`<div class="auth card stack">
     <div class="row"><h1 class="grow">${t(drv ? 'status.title_pending_driver' : 'status.title_' + s)}</h1><span class="stamp s-${s}">${t('status.' + s)}</span></div>
     <p>${t(drv ? 'status.msg_pending_driver' : 'status.msg_' + s)}</p>
     ${p.statusReason ? html`<div class="action bad"><b>${t('status.reason')}:</b> ${p.statusReason}</div>` : ''}
+    ${drv ? driverDocsCard(p) : ''}
     <p class="hint">${t('status.contact')}</p>
   </div>`);
+  if (drv) wireDriverDocs(el);
   // الحساب المعلّق بيتحدّث تلقائياً أول ما الأدمن يفعّله
   return gpoll(['users'], () => api('me'), 20000, (r) => {
     if (r.profile && r.profile.status !== p.status) { state.profile = r.profile; window.dispatchEvent(new Event('app:refresh')); }

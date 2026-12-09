@@ -83,7 +83,7 @@ function askTotp() {
       catch (e) { err.textContent = e.code === 'totp_bad_code' ? t('admin.twofa.bad') : errMsg(e); }
     }));
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok.click(); });
-    $('#tlogout', el).addEventListener('click', async () => { close(); await signOut(auth); go('/'); resolve(false); });
+    $('#tlogout', el).addEventListener('click', async () => { close(); await unregisterPush(); await signOut(auth); go('/'); resolve(false); }); // نفس doLogout: نفصل الجهاز عن الإشعارات قبل الخروج
   });
 }
 async function ensureAdmin2fa() {

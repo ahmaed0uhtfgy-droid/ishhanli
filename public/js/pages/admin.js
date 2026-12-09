@@ -9,12 +9,12 @@ import { hydrate, imgTag } from '../storage.js';
 import { docRows, docsGate, normCfg } from '../docs-ui.js';
 import { toCsv, downloadCsv, downloadJson } from '../csv.js';
 
-const TABS = ['overview', 'activity', 'customers', 'drivers', 'companies', 'joins', 'users', 'orders', 'reports', 'disputes', 'refunds', 'payments', 'withdrawals', 'cod', 'finance', 'dc', 'cf', 'partners', 'fines', 'coupons', 'referrals', 'settings', 'blog', 'blacklist', 'audit', 'monitoring'];
+const TABS = ['overview', 'activity', 'analytics', 'customers', 'drivers', 'companies', 'joins', 'users', 'orders', 'reports', 'disputes', 'refunds', 'payments', 'withdrawals', 'cod', 'finance', 'dc', 'cf', 'partners', 'fines', 'coupons', 'referrals', 'settings', 'blog', 'blacklist', 'audit', 'monitoring'];
 const LEGACY_TABS = ['payments', 'withdrawals', 'disputes', 'refunds', 'cod', 'coupons']; // تبويبات نظام الضمان فقط: بتختفي لما الدفع المباشر شغّال
 const DIRECT_TABS = ['dc', 'fines']; // تبويبات الدفع المباشر فقط: بتختفي لما نظام الضمان شغّال // تبويبات نظام الضمان القديم: مخفية لما الدفع المباشر شغّال (إلا لو الأدمن فعّل إظهارها)
 // التبويبات متجمّعة في 5 أقسام بدل صف واحد طويل: القسم فوق، وتبويباته تحته
 const GROUPS = [
-  { id: 'home', icon: 'home', tabs: ['overview', 'activity'] },
+  { id: 'home', icon: 'home', tabs: ['overview', 'activity', 'analytics'] },
   { id: 'people', icon: 'users', tabs: ['customers', 'drivers', 'companies', 'joins', 'users'] },
   { id: 'ops', icon: 'box', tabs: ['orders', 'reports', 'disputes', 'refunds', 'payments', 'withdrawals', 'cod'] },
   { id: 'money', icon: 'coins', tabs: ['finance', 'dc', 'plan', 'cf', 'partners', 'fines', 'coupons', 'referrals'] },
@@ -64,7 +64,7 @@ export function renderAdmin(el, tab) {
   // شارات الأعداد المعلّقة (استعلامات خفيفة على index الحالة) — كل 20 ثانية
   const badges = gpoll(['orders', 'users', 'withdrawals', 'disputes', 'refunds', 'reports'], () => api('admin/badges'), 20000, ({ badges: b }) => { lastBadges = b; badgesReady = true; applyBadges(el); }, { dedupe: true });
   const body = $('#body', el);
-  const stop = { overview, activity, finance, payments, users, customers, drivers, companies, joins, orders, withdrawals, disputes, refunds, reports, coupons, referrals, cod, dc, plan, cf, partners, fines, settings, blog, blacklist, audit, monitoring }[tab](body, badges);
+  const stop = { overview, activity, analytics, finance, payments, users, customers, drivers, companies, joins, orders, withdrawals, disputes, refunds, reports, coupons, referrals, cod, dc, plan, cf, partners, fines, settings, blog, blacklist, audit, monitoring }[tab](body, badges);
   return () => { badges(); stop?.(); };
 }
 
@@ -738,6 +738,11 @@ function partners(body) { // المواقع المربوطة: الوحدة بت�
 function activity(body) { // نشاط الموقع (يوم + رسم بياني + بحث): الوحدة بتتحمّل عند فتح التبويب بس
   render(body, spinner()); let stop = () => {}, dead = false;
   import('./admin-activity.js').then((m) => { if (!dead) stop = m.renderActivity(body) || stop; }).catch(onError);
+  return () => { dead = true; stop(); };
+}
+function analytics(body) { // لوحة البيانات (رسم متعدد المفاتيح + تحليلات): الوحدة بتتحمّل عند فتح التبويب بس
+  render(body, spinner()); let stop = () => {}, dead = false;
+  import('./admin-analytics.js').then((m) => { if (!dead) stop = m.renderAnalytics(body) || stop; }).catch(onError);
   return () => { dead = true; stop(); };
 }
 function blog(body) { // المقالات (SEO): الوحدة بتتحمّل عند فتح التبويب بس

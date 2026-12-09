@@ -3,12 +3,12 @@
   "mcp": {
     "playwright": {
       "type": "local",
-      "command": ["npx", "@playwright/mcp@latest"],
+      "command": ["npx", "@playwright/mcp@0.0.86"],
       "enabled": true
     },
     "chrome-devtools": {
       "type": "local",
-      "command": ["npx", "chrome-devtools-mcp@latest"],
+      "command": ["npx", "chrome-devtools-mcp@1.16.0"],
       "enabled": true
     }
   }

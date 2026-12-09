@@ -21,7 +21,9 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const url = new URL((event.notification.data && event.notification.data.url) || '/', self.location.origin).href;
+  let u = new URL((event.notification.data && event.notification.data.url) || '/', self.location.origin);
+  if (u.origin !== self.location.origin) u = new URL('/', self.location.origin); // رابط خارجي في الإشعار مايتفتحش: نفس الموقع بس
+  const url = u.href;
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (list) => {
     for (const c of list) {
       if (c.url.startsWith(self.location.origin)) { try { await c.navigate(url); } catch { /* ignore */ } return c.focus(); }

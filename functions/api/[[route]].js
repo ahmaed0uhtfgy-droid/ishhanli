@@ -9,6 +9,7 @@ import { cpOn, cpBlocked, cfOn, cfBlocked, cfDue, dcDue, dcBlocked, dcPayable, d
 import { saveFile, ownFiles, readFile } from '../_lib/files.js';
 import { notify, dispatchNewOrder, notifyOpenNearby, adminIds, orderNo, pushEnabled, renderMsg } from '../_lib/push.js';
 import { isDay, cairoDayRange, cairoDayOf } from '../_lib/day.js';
+import { buildAnalytics } from '../_lib/analytics.js';
 import { trustOf } from '../_lib/trust.js';
 import * as Blog from '../_lib/blog.js';
 import { flushMetrics, recordError, sentryCapture } from '../_lib/metrics.js';
@@ -793,7 +794,7 @@ const ROUTES = {
         cod: codOf(b.codAmount, s) }; // الدفع عند الاستلام: المستلم بيدفع المبلغ ده للسواق (null = مفيش) // companion: العميل هيرافق الشحنة؟ (null = ما اتسألش)
     }
     const when = new Date(b.scheduledAt);
-    if (isNaN(when) || when.getTime() < Date.now() - 3600e3) throw new HttpError(400, 'bad_date');
+    if (isNaN(when) || when.getTime() < Date.now() - 3600e3 || when.getTime() > Date.now() + 365 * 86400e3) throw new HttpError(400, 'bad_date'); // حد أعلى: سنة
     const guard = trip ? null : guardOf(s, spec.declaredValue); // حراسة القيمة (لو الأدمن فعّلها)
     if (guard && !c.env.DELIVERY_CODE_SECRET) throw new HttpError(409, 'guard_needs_code'); // مش هنقبل شحنة عالية من غير القدرة على فرض الكود
     // تتبّع التأخير (اختياري): ميعاد تسليم + مدة تأخير مسموح بالدقايق. من غير المدة مفيش تتبّع للطلب.
@@ -1592,19 +1593,24 @@ const ROUTES = {
 
   // ---------- نسخة احتياطية: تصدير البيانات (JSON) — للأدمن فقط. يدوي (التلقائي محتاج Blaze) ----------
   async 'admin/export'(c) {
-    await need(c, ['admin']);
+    const admin = await need(c, ['admin']);
     const E = c.env;
     const CAPS = { orders: 5000, users: 5000, offers: 5000, wallets: 2000, withdrawals: 5000, refunds: 5000, disputes: 5000, coupons: 2000, referrals: 5000, blacklist: 2000, reports: 2000, sos_events: 2000, audit: 2000, dc_pay: 5000 };
     const only = str(c.body?.col ?? '', 0, 40);
     const cols = only && CAPS[only] ? [only] : Object.keys(CAPS);
+    // التصدير بيقرا آلاف المستندات (النسخة الكاملة حتى 52,000 قراءة + حركات المحافظ): حد طلبات + سجل في الـaudit لكل تصدير
+    if (E.API_RATE_DISABLED !== '1') await rateTake(E, only && CAPS[only] ? 'export1' : 'exportall', admin.uid, only && CAPS[only] ? 600e3 : 1800e3, only && CAPS[only] ? 10 : 1, 'too_many_requests');
+    await F.run(E, [auditLog(admin, 'admin.export', { targetType: 'export', targetId: only && CAPS[only] ? only : 'all', note: only && CAPS[only] ? only : 'all', meta: { collections: cols.length } })]);
     const clean = (r) => { const o = { ...r }; delete o._id; delete o._ut; delete o._v; for (const k of Object.keys(o)) if (/secret/i.test(k)) delete o[k]; return o; }; // ما نصدّرش أسرار (totp_secret...) في النسخة الاحتياطية
     const collections = {};
     for (const col of cols) { const rows = await F.query(E, col, { limit: CAPS[col] }); collections[col] = rows.map(clean); }
-    const walletTx = {};
+    const walletTx = {}, TX_WALLETS = 100, TX_PER = 200; let walletTxTruncated = false; // حد صريح: 100 محفظة × 200 حركة (20,000 قراءة كحد أقصى) والقطع بيتبلّغ بـ truncated
     if (!only || only === 'wallets') {
-      for (const w of (collections.wallets || []).slice(0, 300)) {
+      const ws = collections.wallets || []; walletTxTruncated = ws.length > TX_WALLETS;
+      for (const w of ws.slice(0, TX_WALLETS)) {
         const uid = w.uid ?? w.id;
-        const rows = await F.query(E, `wallets/${uid}/tx`, { limit: 500 });
+        const rows = await F.query(E, `wallets/${uid}/tx`, { limit: TX_PER });
+        if (rows.length >= TX_PER) walletTxTruncated = true;
         if (rows.length) walletTx[uid] = rows.map((r) => ({ id: r.id, type: r.type, amount: r.amount, orderId: r.order_id, gross: r.gross, commission: r.commission, withdrawalId: r.withdrawal_id, at: r.at }));
       }
     }
@@ -1612,7 +1618,7 @@ const ROUTES = {
     return {
       at: now(), version: 1,
       counts: Object.fromEntries(Object.entries(collections).map(([k, v]) => [k, v.length])),
-      collections, walletTx, settings: settingsDoc,
+      collections, walletTx, settings: settingsDoc, truncated: { walletTx: walletTxTruncated, collections: Object.entries(collections).filter(([k, v]) => v.length >= CAPS[k]).map(([k]) => k) },
     };
   },
 
@@ -1699,6 +1705,23 @@ const ROUTES = {
     for (const r of ars) { const b = rows[cairoDayOf(r.published_at)]; if (b) b.articles++; }
     const out = { days: days.map((d) => rows[d]), generatedAt: t, truncated: os.length >= CAP || us.length >= CAP };
     await F.run(E, [F.set('stats_daily/chart', { at: t, days: n, v: JSON.stringify(out) })]);
+    return { ...out, cached: false };
+  },
+
+  // لوحة البيانات: مفاتيح متعددة (طلبات/مكتملة/ملغية/عملاء/سواقين/شركات/إيراد/عمولة) لفترة 7/30/90 يوم + الفترة اللي قبلها للمقارنة + توزيع + مسار تحويل.
+  // بتقرا بحد أقصى 2000 طلب و2000 مستخدم (الأحدث الأول) وبتتخزّن 30 دقيقة (قراءة واحدة)؛ التحديث الإجباري مسموح بعد دقيقتين من آخر حساب بس عشان حصة Firestore.
+  async 'admin/analytics'(c) {
+    await need(c, ['admin']);
+    const n = [7, 30, 90].includes(Number(c.body.days)) ? Number(c.body.days) : 30, E = c.env, t = now(), key = `stats_daily/analytics_${n}`, CAP = 2000;
+    const cache = await F.get(E, key);
+    if (cache && t - cache.at < 1800e3 && !(c.body.refresh === true && t - cache.at > 120e3)) return { ...JSON.parse(cache.v), cached: true, cachedAt: cache.at };
+    const all = Array.from({ length: 2 * n }, (_, i) => cairoDayOf(t - (2 * n - 1 - i) * 864e5)), since = cairoDayRange(all[0]).start;
+    const [orders, users] = await Promise.all([
+      F.query(E, 'orders', { range: [['created_at', '>=', since]], order: ['created_at', 'desc'], limit: CAP }),
+      F.query(E, 'users', { range: [['created_at', '>=', since]], order: ['created_at', 'desc'], limit: CAP }),
+    ]);
+    const out = { ...buildAnalytics({ orders, users, days: all.slice(n), prevDays: all.slice(0, n), dayOf: cairoDayOf }), periodDays: n, generatedAt: t, truncated: orders.length >= CAP || users.length >= CAP };
+    await F.run(E, [F.set(key, { at: t, days: n, v: JSON.stringify(out) })]);
     return { ...out, cached: false };
   },
 

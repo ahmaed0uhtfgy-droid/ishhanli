@@ -90,3 +90,17 @@ export function docRows(u, settings) {
   if (company && reviewState(settings, true, 'idFront') === 'required' && !PROOF.some((k) => u?.[REVIEW_REF[k]]) && !rows.some((r) => PROOF.includes(r.key))) rows.unshift({ key: 'proof', label: 'admin.docs.proof', ref: null, state: 'required', status: 'missing', reason: '', actions: [], requestKey: 'idFront' });
   return rows;
 }
+
+// ---------- شاشة السواق المعلّق: حالة كل مستند + رفع بديل ----------
+/** نوع الملف عند الرفع (uploadImage / files/upload) لكل مستند */
+export const DOC_KIND = { idFront: 'id', idBack: 'idBack', license: 'license', vehiclePhoto: 'vehiclePhoto', vehicleReg: 'vehicle', selfie: 'selfie', commercialReg: 'company', taxCard: 'company', otherProof: 'company' };
+/**
+ * الصفوف اللي السواق يشوفها: نفس صفوف الأدمن (مطلوب/مرفوض/مطلوب منه/ناقص) + canUpload.
+ * الرفع متاح للناقص والمرفوض والمطلوب فقط (المقبول وقيد المراجعة مايتبدلوش: السيرفر بيرفض 409).
+ */
+export function driverDocRows(u, settings) {
+  return docRows(u, settings).map((r) => {
+    const key = r.requestKey || r.key;
+    return { ...r, uploadKey: key, kind: DOC_KIND[key], canUpload: !r.ref ? r.state !== 'off' : r.status === 'rejected' };
+  });
+}
