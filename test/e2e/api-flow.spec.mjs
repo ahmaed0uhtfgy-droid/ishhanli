@@ -36,6 +36,8 @@ test('تسجيل عميل وسواق', async () => {
 test('السواق المعلّق ما يشوفش طلبات، والأدمن يفعّله', async () => {
   expect((await call(drv, 'orders/list', { scope: 'available' })).status).toBe(403);
   expect((await call(cust, 'admin/user', { uid: drv.uid, status: 'active' })).status).toBe(403);
+  expect((await call(admin, 'admin/user', { uid: drv.uid, status: 'active' })).error).toBe('docs_not_approved'); // بوابة التوثيق
+  for (const doc of ['idFront', 'idBack', 'license', 'vehiclePhoto']) expect((await call(admin, 'admin/driver-doc', { uid: drv.uid, doc, action: 'approve' })).status).toBe(200);
   expect((await call(admin, 'admin/user', { uid: drv.uid, status: 'active' })).status).toBe(200);
 });
 

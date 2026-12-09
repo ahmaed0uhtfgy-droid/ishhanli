@@ -3,7 +3,7 @@
 import { HttpError, verifyIdToken, newId } from '../_lib/core.js';
 import { F, STAMP_KINDS, STAMP_PATH, now, rateLimit, rateTake, rateTakeMem, walletCredit, walletTx, userOut, fleetOut, withdrawalOut, txOut, disputeOut, loadOrder, hydrateOrder, orderUpdate, orderOut, auditLog } from '../_lib/db.js';
 import { randomBase32, totpMatch, otpauthURL } from '../_lib/totp.js';
-import { collectDocs } from '../_lib/docs.js';
+import { collectDocs, docState, missingForActivation, ALL_DOC_KEYS, REF_FIELD, DOC_LABELS } from '../_lib/docs.js';
 import { loadSettings, clearSettingsCache, sanitizeSettings, distanceKm, calcPrice, calcPassengerPrice, effectiveCommissionPct, canServe, cancelSplit, couponDiscount, haversineM, split, dueOf, lateKinds, guardOf, codPeriodOf, codPeriodBounds, codSplit, codStatements, codBlocked } from '../_lib/logic.js';
 import { cpOn, cpBlocked, cfOn, cfBlocked, cfDue, dcDue, dcBlocked, dcPayable, dcFeesOn, dcFixedFee, kmFeeOf, vehicleOfSize, fineCredit } from '../_lib/logic.js';
 import { saveFile, ownFiles, readFile } from '../_lib/files.js';
@@ -114,6 +114,7 @@ const dcSlot = (slot, dc) => (slot && dc.ops.length ? [{ ...slot, incs: { ...(sl
 const dcNotifyCrossed = (c, s, uid, d) => d.crossed && bg(c, notify(c.env, [uid], 'dc_limit_reached', { limit: s.dcLimit, due: d.due }, { url: '/#/driver/fees' }));
 const cfPayOut = (r) => ({ id: r.id, companyId: r.company_id, name: r.company_name, cycle: r.cycle, amount: r.amount, method: r.method, reference: r.reference, proof: r.proof, status: r.status, note: r.note, createdAt: r.created_at, decidedAt: r.decided_at });
 // ----- تعويض السواق وغرامة العميل (الدفع المباشر) -----
+const parseObjJson = (v) => { try { const o = JSON.parse(v || 'null'); return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch { return null; } };
 const parseJson = (v) => { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
 const fineOn = (s) => s.finesEnabled === true && s.dcEnabled === true; // الغرامات مرتبطة بنظام الدفع المباشر
 const curFine = async (env, uid) => Math.max(0, Math.floor((await F.get(env, `users/${uid}`))?.fine_due || 0));
@@ -1795,17 +1796,79 @@ const ROUTES = {
     const status = c.body.status;
     if (!['active', 'rejected', 'banned', 'pending'].includes(status)) throw new HttpError(400, 'bad_status');
     const reason = str(c.body.reason ?? '', 0, 200);
-    const writes = [F.patch(`users/${target.uid}`, { status, status_reason: reason, reviewed_by: admin.uid, reviewed_at: now() })];
+    // بوابة التوثيق: أي سواق/شركة شحن مايتفعّلش وفيه مستند مطلوب ناقص أو مش مقبول (الأدمن يتخطاها بـforce:true وبتتسجّل في الـaudit).
+    // المستند اللي ليه سجل مراجعة لازم يكون approved. السواق القديم (من غير سجل مراجعة) يكفي إن المرجع موجود، لكن ناقص = ممنوع.
+    let forced = false;
+    if (status === 'active' && target.status !== 'active' && target.role === 'driver') {
+      const miss = missingForActivation(target, await loadSettings(c.env), parseObjJson(target.docs_review));
+      if (miss.length) {
+        if (c.body.force !== true) { const e = new HttpError(409, 'docs_not_approved'); e.detail = miss.map((m) => `${m.doc}:${m.why}`).join(','); throw e; }
+        forced = true;
+      }
+    }
+    const writes = [F.patch(`users/${target.uid}`, { status, status_reason: reason, reviewed_by: admin.uid, reviewed_at: now() }, target._ut)];
     if (status === 'banned' && c.body.blacklist) {
       for (const [type, value] of [['phone', target.phone], ['nid', target.national_id]]) {
         if (value) writes.push(F.set(`blacklist/${type}_${value}`, { k: `${type}_${value}`, type, value, reason, at: now() }));
       }
     }
-    writes.push(auditLog(admin, 'user.status', { targetType: 'user', targetId: target.uid, note: reason, meta: { from: target.status, to: status, blacklist: !!c.body.blacklist } }));
-    await F.run(c.env, writes);
+    writes.push(auditLog(admin, 'user.status', { targetType: 'user', targetId: target.uid, note: reason, meta: { from: target.status, to: status, blacklist: !!c.body.blacklist, ...(forced ? { force: true } : {}) } }));
+    try { await F.run(c.env, writes); } catch (e) { if (e.code === 'conflict') throw new HttpError(409, 'conflict'); throw e; }
     if (status === 'active' && target.status !== 'active') bg(c, notify(c.env, [target.uid], 'account_active', {}, { url: '/' }));
     if (['rejected', 'banned'].includes(status)) bg(c, notify(c.env, [target.uid], 'account_rejected', {}, { url: '/' }));
     return { ok: true };
+  },
+
+  // مراجعة مستند سواق: قبول / رفض (بسبب) / طلب مستند ناقص. بنقرا السجل ونعدّل مفتاح المستند بس، وبنعيد المحاولة لو الأدمن أو السواق عدّلوا نفس المستند في نفس اللحظة.
+  async 'admin/driver-doc'(c) {
+    const admin = await need(c, ['admin']);
+    const action = c.body.action, doc = String(c.body.doc ?? '');
+    if (!['approve', 'reject', 'request'].includes(action)) throw new HttpError(400, 'bad_action');
+    if (!ALL_DOC_KEYS.includes(doc)) throw new HttpError(400, 'bad_doc');
+    const reason = action === 'reject' ? str(c.body.reason, 3, 200, 'reason_required') : str(c.body.reason ?? '', 0, 200);
+    const s = await loadSettings(c.env);
+    let target;
+    for (let i = 0; i < 4; i++) {
+      target = await F.get(c.env, `users/${uidOf(c.body.uid)}`);
+      if (!target || target.role !== 'driver') throw new HttpError(404, 'user_not_found');
+      const company = target.account_type === 'company', st = docState(s, company ? 'company' : 'individual', doc);
+      const has = !!target[REF_FIELD[doc]];
+      if (action === 'request') { if (!st || st === 'off') throw new HttpError(400, 'doc_not_allowed'); if (has) throw new HttpError(409, 'doc_exists'); }
+      else if (!has) throw new HttpError(404, 'doc_not_found');
+      const review = parseObjJson(target.docs_review) || {};
+      review[doc] = action === 'approve' ? { status: 'approved', by: admin.uid, at: now() } : action === 'reject' ? { status: 'rejected', reason, by: admin.uid, at: now() } : { status: 'requested', ...(reason ? { reason } : {}), by: admin.uid, at: now() };
+      try { await F.run(c.env, [F.patch(`users/${target.uid}`, { docs_review: JSON.stringify(review) }, target._ut), auditLog(admin, `driver.doc.${action}`, { targetType: 'user', targetId: target.uid, note: reason, meta: { doc } })]); break; }
+      catch (e) { if (e.code !== 'conflict') throw e; if (i === 3) throw new HttpError(409, 'conflict'); }
+    }
+    const [ar, en] = DOC_LABELS[doc];
+    if (action === 'reject') bg(c, notify(c.env, [target.uid], 'doc_rejected', { doc: ar, docEn: en, reason }, { url: '/' }));
+    if (action === 'request') bg(c, notify(c.env, [target.uid], 'doc_requested', { doc: ar, docEn: en }, { url: '/' }));
+    return { ok: true };
+  },
+
+  // السواق (حتى وهو pending) يرفع بديل لمستند مرفوض/مطلوب/ناقص. من غير need() لأنه بيرفض الحساب غير المفعّل؛ الفحص هنا يدوي.
+  async 'driver/doc-upload'(c) {
+    const u = await F.get(c.env, `users/${c.uid}`);
+    if (!u || u.role !== 'driver') throw new HttpError(403, 'forbidden');
+    if (!['pending', 'active'].includes(u.status)) throw new HttpError(403, 'account_not_active');
+    const doc = String(c.body.doc ?? '');
+    if (!ALL_DOC_KEYS.includes(doc)) throw new HttpError(400, 'bad_doc');
+    const company = u.account_type === 'company', st = docState(await loadSettings(c.env), company ? 'company' : 'individual', doc);
+    if (!st || st === 'off') throw new HttpError(400, 'doc_not_allowed');
+    const ref = fileRef(c.body.ref);
+    if (c.env.API_RATE_DISABLED !== '1') await rateTake(c.env, 'docup', c.uid, 600e3, 20, 'too_many_requests');
+    await ownFiles(c.env, c.uid, [ref]);
+    for (let i = 0; i < 4; i++) {
+      const r = i ? await F.get(c.env, `users/${c.uid}`) : u;
+      const review = parseObjJson(r.docs_review) || {}, status = review[doc]?.status;
+      if (r[REF_FIELD[doc]] && !['rejected', 'requested'].includes(status)) throw new HttpError(409, status === 'approved' ? 'doc_approved' : 'doc_under_review');
+      review[doc] = { status: 'pending', at: now() };
+      try { await F.run(c.env, [F.patch(`users/${c.uid}`, { [REF_FIELD[doc]]: ref, docs_review: JSON.stringify(review) }, r._ut)]); break; }
+      catch (e) { if (e.code !== 'conflict') throw e; if (i === 3) throw new HttpError(409, 'conflict'); }
+    }
+    const [ar, en] = DOC_LABELS[doc];
+    toAdmins(c, 'doc_uploaded', { name: u.name || '', doc: ar, docEn: en }, '/#/admin/users');
+    return { ok: true, review: { status: 'pending' } };
   },
 
   // الأدمن يمسح نقاط تأخير السواق (النقاط القديمة بتفضل في السجل بس مابتتحسبش). الحظر بيتم من admin/user زي ما هو.

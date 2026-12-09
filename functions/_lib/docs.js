@@ -46,3 +46,49 @@ export function collectDocs(body, settings, accountType, fileRef) {
   const review = {}; for (const k of Object.keys(refs)) review[k] = { status: 'pending' };
   return { refs, review };
 }
+
+// ---------- مراجعة المستندات (الأدمن) وإعادة الرفع (السواق) ----------
+export const DOC_LABELS = { idFront: ['وش البطاقة', 'ID front'], idBack: ['ضهر البطاقة', 'ID back'], license: ['الرخصة', 'License'], vehiclePhoto: ['صورة السيارة', 'Vehicle photo'], vehicleReg: ['استمارة السيارة', 'Vehicle registration'], selfie: ['السيلفي', 'Selfie'], commercialReg: ['السجل التجاري', 'Commercial register'], taxCard: ['البطاقة الضريبية', 'Tax card'], otherProof: ['إثبات آخر', 'Other proof'] };
+export const ALL_DOC_KEYS = Object.keys(BODY_FIELD);
+export const REVIEW_STATUSES = ['pending', 'approved', 'rejected', 'requested'];
+
+/** حالة المستند (required|optional|off) لنوع الحساب، أو null لو المستند مش مسموح لنوع الحساب ده أصلاً */
+export function docState(settings, accountType, doc) {
+  if (accountType === 'company') {
+    const st = normDocs(settings?.companyDocs, DEFAULT_COMPANY_DOCS, CO_DOCS);
+    if (PROOF_KEYS.includes(doc)) return st.proof;
+    if (doc === 'license') return 'optional';
+    return ['selfie', 'vehicleReg', 'vehiclePhoto'].includes(doc) ? st[doc] : null;
+  }
+  const st = normDocs(settings?.driverDocs, DEFAULT_DRIVER_DOCS, IND_DOCS);
+  return IND_DOCS.includes(doc) ? st[doc] : null;
+}
+
+/** المستند سليم للتفعيل؟ لو ليه سجل مراجعة لازم يكون approved؛ لو ملوش سجل (سواق قديم) يكفي إن المرجع موجود. من غير مرجع = ناقص دايماً. */
+function docOk(row, review, k) {
+  if (!row?.[REF_FIELD[k]]) return false;
+  const e = review?.[k];
+  return !e || e.status === 'approved';
+}
+function docWhy(row, review, k) { return !row?.[REF_FIELD[k]] ? (review?.[k]?.status === 'requested' ? 'requested' : 'missing') : (review?.[k]?.status || 'pending'); }
+
+/**
+ * المطلوب اللي لسه ناقص قبل تفعيل حساب سواق: [{doc, why}] (why = missing | pending | rejected | requested). فاضية = جاهز.
+ * row = مستند المستخدم الخام، review = docs_review بعد parse (أو null).
+ */
+export function missingForActivation(row, settings, review) {
+  const company = row?.account_type === 'company';
+  const out = [];
+  if (company) {
+    const st = normDocs(settings?.companyDocs, DEFAULT_COMPANY_DOCS, CO_DOCS);
+    if (st.proof === 'required' && !PROOF_KEYS.some((k) => docOk(row, review, k))) {
+      const k = PROOF_KEYS.find((x) => row?.[REF_FIELD[x]]) || 'idFront';
+      out.push({ doc: 'proof', why: docWhy(row, review, k) });
+    }
+    for (const k of ['selfie', 'vehicleReg', 'vehiclePhoto']) if (st[k] === 'required' && !docOk(row, review, k)) out.push({ doc: k, why: docWhy(row, review, k) });
+  } else {
+    const st = normDocs(settings?.driverDocs, DEFAULT_DRIVER_DOCS, IND_DOCS);
+    for (const k of IND_DOCS) if (st[k] === 'required' && !docOk(row, review, k)) out.push({ doc: k, why: docWhy(row, review, k) });
+  }
+  return out;
+}

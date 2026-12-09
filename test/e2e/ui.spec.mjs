@@ -116,9 +116,11 @@ async function makeActiveDriver(request, tag) {
   const tok = async (u = uid, e = email) => (await (await request.get(`/__e2e/token?uid=${u}&email=${e}`)).json()).token;
   const api = async (route, data, t) => { const r = await request.post('/api/' + route, { headers: { Authorization: 'Bearer ' + t }, data }); return { ...(await r.json().catch(() => ({}))), http: r.status() }; };
   const t = await tok(); const up = async (kind) => (await api('files/upload', { kind, data: JPEG }, t)).ref;
-  const reg = await api('register', { role: 'driver', name: 'سواق واجهة', phone: phoneFor(email), nationalId: nid, vehicleType: 'pickup', idRef: await up('id'), licenseRef: await up('license'), vehicleRegRef: await up('vehicle'), vehiclePhotoRef: await up('vehiclePhoto') }, t);
+  const reg = await api('register', { role: 'driver', name: 'سواق واجهة', phone: phoneFor(email), nationalId: nid, vehicleType: 'pickup', idRef: await up('id'), idBackRef: await up('idBack'), licenseRef: await up('license'), vehicleRegRef: await up('vehicle'), vehiclePhotoRef: await up('vehiclePhoto') }, t);
   expect(reg.http, 'register: ' + JSON.stringify(reg)).toBe(200);
-  const act = await api('admin/user', { uid, status: 'active' }, await tok('uid-admin', 'admin@e2e.test')); expect(act.http, 'activate').toBe(200);
+  const at = await tok('uid-admin', 'admin@e2e.test');
+  for (const doc of ['idFront', 'idBack', 'license', 'vehiclePhoto']) expect((await api('admin/driver-doc', { uid, doc, action: 'approve' }, at)).http, 'approve ' + doc).toBe(200); // بوابة التوثيق
+  const act = await api('admin/user', { uid, status: 'active' }, at); expect(act.http, 'activate').toBe(200);
   expect((await api('me', {}, t)).profile?.status, 'سواق مفعّل فعلاً').toBe('active'); // تحقّق إن الفيكستشر سليم قبل ما نختبر الواجهة
   return { email, password };
 }

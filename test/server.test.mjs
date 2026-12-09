@@ -132,7 +132,8 @@ const me = await ok('me', call('cust1', 'me')); assert.equal(me.profile.role, 'c
 check('me لمستخدم مجهول = null', (await call('nobody', 'me')).profile === null);
 
 // موافقة الأدمن
-for (const u of ['cust1', 'cust2', 'drv1', 'drv2']) await ok(`أدمن يفعّل ${u}`, call('admin1', 'admin/user', { uid: u, status: 'active' }));
+const approveDocs = async (u) => { for (const d of Object.keys(JSON.parse(U(u).docs_review || '{}'))) await ok(`أدمن يقبل ${d} لـ${u}`, call('admin1', 'admin/driver-doc', { uid: u, doc: d, action: 'approve' })); }; // بوابة التوثيق: السواق/الشركة ما يتفعّلوش قبل قبول المستندات المطلوبة
+for (const u of ['cust1', 'cust2', 'drv1', 'drv2']) { if (u.startsWith('drv')) { await bad(`تفعيل ${u} قبل قبول المستندات`, call('admin1', 'admin/user', { uid: u, status: 'active' }), 409, 'docs_not_approved'); await approveDocs(u); } await ok(`أدمن يفعّل ${u}`, call('admin1', 'admin/user', { uid: u, status: 'active' })); }
 const badges0 = await ok('badges', call('admin1', 'admin/badges')); assert.equal(badges0.badges.users, 0);
 
 // الافتراضي (من غير إعدادات محفوظة): العميل بيتفعّل تلقائياً، والسواق لازم مراجعة يدوية
@@ -355,6 +356,7 @@ for (const [uid, p] of Object.entries(more)) {
   const body = { ...p, idRef: await up(uid, 'id') };
   if (p.role === 'driver') { body.idBackRef = await up(uid, 'idBack'); body.licenseRef = await up(uid, 'license'); body.vehicleRegRef = await up(uid, 'vehicle'); body.vehiclePhotoRef = await up(uid, 'vehiclePhoto'); }
   await ok(`تسجيل ${uid}`, call(uid, 'register', body));
+  if (p.role === 'driver') await approveDocs(uid);
   await ok(`تفعيل ${uid}`, call('admin1', 'admin/user', { uid, status: 'active' }, envPush));
 }
 check('إشعار "تم تفعيل حسابك" ما بيتبعتش لجهاز غير مسجّل', fcm.length === 0);
@@ -556,6 +558,7 @@ const paxDrivers = {
 };
 for (const [uid, p] of Object.entries(paxDrivers)) {
   await ok(`تسجيل ${uid}`, call(uid, 'register', { ...p, idRef: await up(uid, 'id'), idBackRef: await up(uid, 'idBack'), licenseRef: await up(uid, 'license'), vehicleRegRef: await up(uid, 'vehicle'), vehiclePhotoRef: await up(uid, 'vehiclePhoto') }));
+  await approveDocs(uid);
   await ok(`تفعيل ${uid}`, call('admin1', 'admin/user', { uid, status: 'active' }));
   tokens[uid] = `tok-${uid}-gggggggggggggggggggggggg`; await ok('جهاز', call(uid, 'push/register', { token: tokens[uid] }, envPush));
 }
@@ -1207,6 +1210,7 @@ console.log('\n— الإلغاء برسوم والبلاغات والطوارئ
   check('الشركة دورها سواق + نوع الحساب شركة + pending', U('comp1').role === 'driver' && U('comp1').account_type === 'company' && U('comp1').status === 'pending' && U('comp1').company_name === 'شركة النيل للشحن');
   check('مستندات الشركة محفوظة (سيلفي + استمارة + صورة مركبة + عدد المركبات) والسجل التجاري/الضريبية مش مطلوبين', !!U('comp1').selfie_ref && !!U('comp1').vehicle_reg_ref && !!U('comp1').vehicle_photo_ref && U('comp1').fleet_size === 3 && U('comp1').commercial_reg_ref === null && U('comp1').tax_card_ref === null);
   await bad('شركة معلّقة ما تضيفش سواقين', call('comp1', 'fleet/list'), 403, 'account_not_active');
+  await approveDocs('comp1');
   await ok('أدمن يفعّل الشركة', call('admin1', 'admin/user', { uid: 'comp1', status: 'active' }));
   await ok('عميل جديد (تفعيل تلقائي)', call('compC', 'register', { role: 'customer', name: 'عميل الشركة', phone: '01077770002', nationalId: '29001011777702', idRef: await up('compC', 'id') }));
   check('عميل جديد active', U('compC').status === 'active');
