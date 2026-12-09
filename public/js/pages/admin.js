@@ -6,6 +6,7 @@ import '../i18n-admin.js'; // نصوص الأدمن بتتحمّل مع صفحة
 import { cleanSite, lpFacts, lpSlots, lpText, LP_FIELDS, LP_GROUPS, LP_SECTIONS } from '../landing-content.js';
 import { $, $$, html, raw, render, toast, errMsg, busy, spinner, stamp, orderNo, fmtMoney, fmtNum, fmtDate, fmtDay, ratingText, trustBadge, confirmDialog, promptDialog, openModal, label, loadFail, loadedOk } from '../ui.js';
 import { hydrate, imgTag } from '../storage.js';
+import { docRows, docsGate, normCfg } from '../docs-ui.js';
 import { toCsv, downloadCsv, downloadJson } from '../csv.js';
 
 const TABS = ['overview', 'activity', 'customers', 'drivers', 'companies', 'joins', 'users', 'orders', 'reports', 'disputes', 'refunds', 'payments', 'withdrawals', 'cod', 'finance', 'dc', 'cf', 'partners', 'fines', 'coupons', 'referrals', 'settings', 'blog', 'blacklist', 'audit', 'monitoring'];
@@ -278,6 +279,31 @@ function joins(body, badges) {
   return p;
 }
 
+// لوحة مراجعة مستندات السواق/الشركة (الأدمن بيقبل/يرفض/يطلب، والسيرفر هو اللي بيفرض البوابة)
+const docStatusKey = (st) => 'admin.docs.st.' + st;
+function docsPanel(u) {
+  const rows = docRows(u, state.settings);
+  if (!rows.length) return html`<div class="empty">${t('admin.docs.none')}</div>`;
+  return html`<div class="stack">${rows.map((r) => html`<div class="card stack" data-docrow="${r.key}">
+    <div class="row" style="flex-wrap:wrap;gap:.5rem"><b class="grow">${t(r.label)}</b>
+      ${r.state ? html`<span class="muted small">${t('admin.docs.s.' + r.state)}</span>` : ''}<span class="stamp s-${r.status === 'approved' ? 'active' : r.status === 'rejected' ? 'banned' : 'pending'}">${t(docStatusKey(r.status))}</span></div>
+    ${r.ref ? imgs([r.ref]) : ''}${r.reason ? html`<p class="small">${t('admin.docs.reason')}: ${r.reason}</p>` : ''}
+    ${r.actions.length || r.requestKey ? html`<div class="row" style="gap:.5rem;flex-wrap:wrap">
+      ${r.actions.includes('approve') ? html`<button type="button" class="btn ok sm" data-dd="approve" data-doc="${r.key}">${t('admin.docs.approve')}</button>` : ''}
+      ${r.actions.includes('reject') ? html`<button type="button" class="btn danger sm" data-dd="reject" data-doc="${r.key}">${t('admin.docs.reject')}</button>` : ''}
+      ${r.actions.includes('request') ? html`<button type="button" class="btn ghost sm" data-dd="request" data-doc="${r.key}">${t('admin.docs.request')}</button>` : ''}
+      ${r.requestKey ? html`<button type="button" class="btn ghost sm" data-dd="request" data-doc="${r.requestKey}">${t('admin.docs.request')}</button>` : ''}</div>` : ''}</div>`)}</div>`;
+}
+// حالة البوابة + زرار التفعيل (بيتعطّل لحد ما كل المطلوب يتقبل، وفيه تجاوز صريح)
+function activateBox(u) {
+  if (u.status === 'active') return html``;
+  const miss = u.role === 'driver' ? docsGate(u, state.settings) : [];
+  const names = miss.map((m) => `${m.doc === 'proof' ? t('admin.docs.proof') : t({ idFront: 'auth.idFront', idBack: 'auth.idBack', license: 'auth.license', vehiclePhoto: 'auth.vehiclePhoto', vehicleReg: 'auth.vehicleReg', selfie: 'auth.selfieId' }[m.doc] || 'admin.documents')} (${t(docStatusKey(m.why))})`).join('، ');
+  return html`${u.role === 'driver' ? html`<p class="${miss.length ? 'err' : 'hint'}" id="gateMsg">${miss.length ? t('admin.docs.gateMissing', { list: names }) : t('admin.docs.gateOk')}</p>` : ''}
+    <button class="btn ok" data-s="active" ${miss.length ? 'disabled' : ''}>${t('admin.approve')}</button>
+    ${miss.length ? html`<button class="btn danger" data-s="active" data-force="1">${t('admin.docs.force')}</button>` : ''}`;
+}
+
 function userModal(u, reload) {
   if (!u) return;
   const docsRefs = [['auth.idPhoto', u.idRef], ['auth.license', u.licenseRef], ['auth.vehicleReg', u.vehicleRegRef], ['auth.vehiclePhoto', u.vehiclePhotoRef], ['auth.selfieId', u.selfieRef], ['auth.officialDoc', u.commercialRegRef], ['auth.taxCard', u.taxCardRef]].filter(([, r]) => r);
@@ -288,7 +314,7 @@ function userModal(u, reload) {
       ${u.trust ? html`<dt>${t('trust.title')}</dt><dd>${trustBadge(u.trust)}</dd>` : ''}<dt>${t('admin.trips')}</dt><dd>${u.completedOrders || 0}</dd><dt>${t('admin.cancels')}</dt><dd>${u.cancelCount || 0}</dd>${u.role === 'driver' ? html`<dt>${t('late.points')}</dt><dd>${u.latePoints || 0}</dd>` : ''}<dt>${t('admin.rating')}</dt><dd>${ratingText(u)}</dd>
       ${u.statusReason ? html`<dt>${t('status.reason')}</dt><dd>${u.statusReason}</dd>` : ''}</dl>
     <h3 style="margin-top:1rem">${t('admin.documents')}</h3>
-    <div class="stack">${docsRefs.map(([k, r]) => html`<div><div class="muted small">${t(k)}</div>${imgs([r])}</div>`)}</div>
+    ${u.role === 'driver' ? html`<div id="docsBox">${docsPanel(u)}</div>` : html`<div class="stack">${docsRefs.map(([k, r]) => html`<div><div class="muted small">${t(k)}</div>${imgs([r])}</div>`)}</div>`}
     ${u.accountType === 'company' ? html`<h3 style="margin-top:1rem">${t('fleet.listTitle')}</h3><div id="fleetBox">${spinner()}</div>` : ''}
     ${u.role === 'driver' ? html`<h3 style="margin-top:1rem">${t('late.adminTitle')}</h3><div id="lateBox">${spinner()}</div>` : ''}
     <label class="f" style="margin-top:1rem">${t('admin.reason')}<input id="reason"></label>
@@ -299,7 +325,7 @@ function userModal(u, reload) {
       <div class="row" style="margin-top:.5rem"><button class="btn ghost sm" type="button" data-pe="save">${t('common.save')}</button><button class="btn ok sm" type="button" data-pe="unlock">${t('admin.profileEditUnlock')}</button></div>
       <p class="err" id="peerr" role="alert"></p></div>
     <div class="row end"><button class="btn ghost" data-s="close">${t('common.close')}</button>
-      ${u.status !== 'active' ? html`<button class="btn ok" data-s="active">${t('admin.approve')}</button>` : ''}
+      <span id="actBox" class="row" style="gap:.5rem;flex-wrap:wrap">${activateBox(u)}</span>
       ${u.status === 'pending' ? html`<button class="btn danger" data-s="rejected">${t('admin.reject')}</button>` : ''}
       ${u.status !== 'banned' ? html`<button class="btn danger" data-s="banned">${t('admin.ban')}</button>` : ''}</div>`, { wide: true });
   hydrate(el);
@@ -315,6 +341,17 @@ function userModal(u, reload) {
     hydrate($('#fleetBox', el));
   }).catch((er) => { const b = $('#fleetBox', el); if (b) b.textContent = errMsg(er); });
   el.addEventListener('click', (e) => {
+    const dd = e.target.closest('[data-dd]');
+    if (dd) return void busy(dd, async () => {
+      const doc = dd.dataset.doc, action = dd.dataset.dd; let reason = '';
+      if (action === 'reject') { reason = await promptDialog(t('admin.docs.rejectReason'), { required: true }); if (reason === null) return; }
+      try {
+        const r = await api('admin/driver-doc', { uid: u.id, doc, action, ...(reason ? { reason } : {}) });
+        u.docsReview = r.review || u.docsReview; // الحالة الفعلية من السيرفر
+        render($('#docsBox', el), docsPanel(u)); hydrate($('#docsBox', el)); render($('#actBox', el), activateBox(u));
+        toast(t('common.done'));
+      } catch (er) { toast(errMsg(er), true); }
+    });
     const pe = e.target.closest('[data-pe]');
     if (pe) return void busy(pe, async () => {
       try {
@@ -330,7 +367,9 @@ function userModal(u, reload) {
     });
     const b = e.target.closest('[data-s]'); if (!b) return; if (b.dataset.s === 'close') return close();
     busy(b, async () => {
-      await api('admin/user', { uid: u.id, status: b.dataset.s, reason: $('#reason', el).value, blacklist: $('#bl', el).checked });
+      const force = b.dataset.force === '1';
+      if (force && !(await confirmDialog(t('admin.docs.forceConfirm'), { danger: true, ok: t('admin.docs.force') }))) return;
+      await api('admin/user', { uid: u.id, status: b.dataset.s, reason: $('#reason', el).value, blacklist: $('#bl', el).checked, ...(force ? { force: true } : {}) });
       toast(t('common.done')); close(); reload();
     });
   });
@@ -707,6 +746,17 @@ function blog(body) { // المقالات (SEO): الوحدة بتتحمّل ع�
   return () => { dead = true; stop(); };
 }
 
+// إعدادات مستندات التوثيق: لكل مستند «مطلوب / اختياري / مقفول»، منفصلة لسواق الفرد وشركة الشحن
+const DOC_ROWS = { driver: ['idFront', 'idBack', 'license', 'vehiclePhoto', 'vehicleReg', 'selfie'], company: ['proof', 'selfie', 'vehicleReg', 'vehiclePhoto'] };
+const DOC_LABEL = { idFront: 'auth.idFront', idBack: 'auth.idBack', license: 'auth.license', vehiclePhoto: 'auth.vehiclePhoto', vehicleReg: 'auth.vehicleReg', selfie: 'auth.selfieId', proof: 'admin.docs.proofAny' };
+function docsCard(S) {
+  const cfg = normCfg({ driver: S.driverDocs, company: S.companyDocs });
+  const tbl = (who) => html`<div class="table-wrap"><table><thead><tr><th>${t('admin.docs.doc')}</th><th>${t('admin.docs.state')}</th></tr></thead><tbody>${DOC_ROWS[who].map((k) => html`<tr><td>${t(DOC_LABEL[k])}</td><td><select name="dd.${who}.${k}" aria-label="${t(DOC_LABEL[k])}">${['required', 'optional', 'off'].map((v) => html`<option value="${v}" ${cfg[who][k] === v ? 'selected' : ''}>${t('admin.docs.s.' + v)}</option>`)}</select></td></tr>`)}</tbody></table></div>`;
+  return html`<div class="card stack"><h3>${t('admin.docs.title')}</h3><p class="hint">${t('admin.docs.hint')}</p>
+    <h4>${t('admin.docs.whoDriver')}</h4>${tbl('driver')}<h4>${t('admin.docs.whoCompany')}</h4>${tbl('company')}</div>`;
+}
+const readDocs = (f, who) => Object.fromEntries(DOC_ROWS[who].map((k) => [k, f.elements[`dd.${who}.${k}`].value]));
+
 function settings(body) {
   const S = state.settings;
   const kvRow = (k, v = {}, seats = false) => html`<tr><td><input data-k aria-label="${t('admin.key')}" value="${k}" ${k ? 'readonly' : ''} placeholder="key" style="min-width:110px"></td><td><input data-ar aria-label="${t('admin.nameAr')}" value="${v.ar || ''}"></td><td><input data-en aria-label="${t('admin.nameEn')}" value="${v.en || ''}" dir="ltr"></td><td><input data-m aria-label="${t('admin.mult')}" type="number" step="0.05" min="0.1" value="${v.mult ?? 1}" style="width:90px"></td>${seats ? html`<td><input data-seats aria-label="${t('admin.seats')}" type="number" min="1" max="100" value="${v.seats ?? 4}" style="width:80px"></td>` : ''}<td><button type="button" class="btn ghost sm" data-del aria-label="${t('admin.delRow')}">✕</button></td></tr>`;
@@ -809,6 +859,7 @@ function settings(body) {
     <div class="card stack"><h3>${t('admin.company.title')}</h3><p class="hint">${t('admin.company.hint')}</p>
       ${['name', 'phone', 'whatsapp', 'email', 'address', 'hours', 'facebook', 'instagram', 'tiktok', 'youtube'].map((k) => html`<label class="f">${t('admin.company.' + k)}<input name="company.${k}" maxlength="160" ${['phone', 'whatsapp', 'email', 'facebook', 'instagram', 'tiktok', 'youtube'].includes(k) ? 'dir="ltr"' : ''} value="${S.company?.[k] || ''}"></label>`)}
       <label class="f">${t('admin.company.about')}<textarea name="company.about" rows="4" maxlength="800">${S.company?.about || ''}</textarea></label></div>
+    ${docsCard(S)}
     ${siteCard(S)}
     <div class="card stack"><h3>${t('admin.instapay')}</h3><div class="grid-2"><label class="f">${t('admin.s.handle')}<input name="instapay.handle" dir="ltr" value="${S.instapay?.handle || ''}"></label><label class="f">${t('admin.s.holder')}<input name="instapay.name" value="${S.instapay?.name || ''}"></label></div></div>
     <div class="card stack"><h3>${t('admin.profileEdit')}</h3><p class="hint">${t('admin.profileEditHint')}</p>
@@ -881,6 +932,7 @@ function settings(body) {
           levelDiscountPct: { trusted: n('levelDiscountPct.trusted'), pro: n('levelDiscountPct.pro'), elite: n('levelDiscountPct.elite') },
     trustRules: Object.fromEntries(['trusted', 'pro', 'elite'].map((k) => [k, { avg: n(`trustRules.${k}.avg`), ratings: n(`trustRules.${k}.ratings`) }])),
           profileEditEnabled: f.elements.profileEditEnabled.checked, profileEditCooldownDays: n('profileEditCooldownDays'),
+          driverDocs: readDocs(f, 'driver'), companyDocs: readDocs(f, 'company'),
           publicProfiles: f.elements.publicProfiles.checked,
           referralEnabled: f.elements.referralEnabled.checked, referralBonusReferrer: n('referralBonusReferrer'), referralBonusReferred: n('referralBonusReferred'), referralWaiver: n('referralWaiver'), referralWaiverCap: n('referralWaiverCap'),
         });

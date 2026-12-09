@@ -53,7 +53,7 @@ describe('admin/driver-doc: الصلاحيات والمدخلات', () => {
 describe('admin/driver-doc: قبول ورفض وطلب', () => {
   it('القبول يحدّث مستند واحد بس ويسيب الباقي، ويسجّل audit', async () => {
     const d = await regDriver(); const before = h.FS.list('audit').length;
-    expect((await dec(d, 'license', 'approve')).status).toBe(200);
+    const res = await dec(d, 'license', 'approve'); expect(res.status).toBe(200); expect(res.review.license.status).toBe('approved'); // الرد فيه الحالة الفعلية بعد الحفظ
     const r = review(d);
     expect(r.license.status).toBe('approved'); expect(r.license.by).toBe('admin1'); expect(r.license.at).toBeGreaterThan(0);
     for (const k of ['idFront', 'idBack', 'vehiclePhoto']) expect(r[k]).toEqual({ status: 'pending' });

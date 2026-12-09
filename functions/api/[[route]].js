@@ -1827,7 +1827,7 @@ const ROUTES = {
     if (!ALL_DOC_KEYS.includes(doc)) throw new HttpError(400, 'bad_doc');
     const reason = action === 'reject' ? str(c.body.reason, 3, 200, 'reason_required') : str(c.body.reason ?? '', 0, 200);
     const s = await loadSettings(c.env);
-    let target;
+    let target, review;
     for (let i = 0; i < 4; i++) {
       target = await F.get(c.env, `users/${uidOf(c.body.uid)}`);
       if (!target || target.role !== 'driver') throw new HttpError(404, 'user_not_found');
@@ -1835,7 +1835,7 @@ const ROUTES = {
       const has = !!target[REF_FIELD[doc]];
       if (action === 'request') { if (!st || st === 'off') throw new HttpError(400, 'doc_not_allowed'); if (has) throw new HttpError(409, 'doc_exists'); }
       else if (!has) throw new HttpError(404, 'doc_not_found');
-      const review = parseObjJson(target.docs_review) || {};
+      review = parseObjJson(target.docs_review) || {};
       review[doc] = action === 'approve' ? { status: 'approved', by: admin.uid, at: now() } : action === 'reject' ? { status: 'rejected', reason, by: admin.uid, at: now() } : { status: 'requested', ...(reason ? { reason } : {}), by: admin.uid, at: now() };
       try { await F.run(c.env, [F.patch(`users/${target.uid}`, { docs_review: JSON.stringify(review) }, target._ut), auditLog(admin, `driver.doc.${action}`, { targetType: 'user', targetId: target.uid, note: reason, meta: { doc } })]); break; }
       catch (e) { if (e.code !== 'conflict') throw e; if (i === 3) throw new HttpError(409, 'conflict'); }
@@ -1843,7 +1843,7 @@ const ROUTES = {
     const [ar, en] = DOC_LABELS[doc];
     if (action === 'reject') bg(c, notify(c.env, [target.uid], 'doc_rejected', { doc: ar, docEn: en, reason }, { url: '/' }));
     if (action === 'request') bg(c, notify(c.env, [target.uid], 'doc_requested', { doc: ar, docEn: en }, { url: '/' }));
-    return { ok: true };
+    return { ok: true, review }; // الحالة الفعلية بعد الحفظ (الواجهة بتعرضها من غير ما تخمّن)
   },
 
   // السواق (حتى وهو pending) يرفع بديل لمستند مرفوض/مطلوب/ناقص. من غير need() لأنه بيرفض الحساب غير المفعّل؛ الفحص هنا يدوي.
