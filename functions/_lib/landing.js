@@ -128,7 +128,7 @@ ${foot}</div>`;
   const title = site.seo.title || 'اشحنلي | نقل بضائع وأثاث في مصر بسعر فوري وسواق موثّق';
   const desc = site.seo.description || 'اشحنلي منصة مصرية لنقل البضائع والأثاث: اعرف السعر فوراً، اختار سواق أو شركة شحن موثّقة، وتابع شحنتك بصور إثبات لحد التسليم.';
   const faqLd = { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: [1, 2, 3, 4].map((n) => ({ '@type': 'Question', name: plain(val(`faq.${n}q`)), acceptedAnswer: { '@type': 'Answer', text: plain(val(`faq.${n}a`)) } })) };
-  const org = { '@type': 'Organization', '@id': `${LP_ORIGIN}/#org`, name: c.name || 'اشحنلي', alternateName: 'Ishhanli', url: `${LP_ORIGIN}/`, logo: { '@type': 'ImageObject', url: `${LP_ORIGIN}/img/logo.png`, width: 330, height: 298 }, image: `${LP_ORIGIN}/img/og.jpg`, description: desc, areaServed: { '@type': 'Country', name: 'Egypt' } };
+  const org = { '@type': 'Organization', '@id': `${LP_ORIGIN}/#org`, name: c.name || 'اشحنلي', alternateName: 'Ishhanli', disambiguatingDescription: 'منصة مصرية لنقل البضائع والأثاث داخل مصر بين العملاء وسواقين وشركات شحن موثّقة', url: `${LP_ORIGIN}/`, logo: { '@type': 'ImageObject', url: `${LP_ORIGIN}/img/logo.png`, width: 330, height: 298 }, image: `${LP_ORIGIN}/img/og.jpg`, description: desc, areaServed: { '@type': 'Country', name: 'Egypt' } };
   if (c.phone || c.email) org.contactPoint = { '@type': 'ContactPoint', contactType: 'customer service', areaServed: 'EG', availableLanguage: ['ar', 'en'], ...(c.phone ? { telephone: c.phone } : {}), ...(c.email ? { email: c.email } : {}) };
   if (social.length) org.sameAs = social.map(([, u]) => https(u));
   if (c.address) org.address = { '@type': 'PostalAddress', streetAddress: c.address, addressCountry: 'EG' };
