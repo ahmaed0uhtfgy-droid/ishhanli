@@ -100,7 +100,7 @@ export function renderRegister(el, query) {
       <label class="f">${t('auth.referral')}<input name="referral" value="${refPre}" dir="ltr" maxlength="12" placeholder="${t('auth.referralHint')}"></label>
       ${needsAccount ? html`<div class="grid-2">
         <label class="f">${t('auth.email')}<input type="email" name="email" autocomplete="email" required></label>
-        <label class="f">${t('auth.password')}<input type="password" name="password" autocomplete="new-password" minlength="6" required></label></div>` : ''}
+        <label class="f">${t('auth.password')}<input type="password" name="password" autocomplete="new-password" minlength="8" required></label></div>` : ''}
       <div id="driverOnly" class="stack" hidden>
         ${vehicleSelect('vehicleType', VEHICLES)}
         <label class="row" hidden><input type="checkbox" name="isCompany"> <span>${t('auth.asCompany')}</span></label>

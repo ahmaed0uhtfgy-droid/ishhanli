@@ -62,9 +62,9 @@ export function confirmDialog(msg, { danger = false, ok = t('common.confirm') } 
     el.addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) { close(); res(b.dataset.v === '1'); } });
   });
 }
-export function promptDialog(msg, { area = false, required = false, value = '' } = {}) {
+export function promptDialog(msg, { area = false, required = false, value = '', type = 'text' } = {}) {
   return new Promise((res) => {
-    const { el, close } = openModal(html`<label class="f">${msg}${area ? html`<textarea>${value}</textarea>` : html`<input value="${value}">`}</label><p class="err"></p><div class="row end"><button class="btn ghost" data-v="0">${t('common.cancel')}</button><button class="btn primary" data-v="1">${t('common.ok')}</button></div>`);
+    const { el, close } = openModal(html`<label class="f">${msg}${area ? html`<textarea>${value}</textarea>` : html`<input type="${type === 'password' ? 'password' : 'text'}" autocomplete="${type === 'password' ? 'current-password' : 'off'}" value="${value}">`}</label><p class="err"></p><div class="row end"><button class="btn ghost" data-v="0">${t('common.cancel')}</button><button class="btn primary" data-v="1">${t('common.ok')}</button></div>`);
     el.addEventListener('click', (e) => {
       const b = e.target.closest('[data-v]'); if (!b) return;
       const v = el.querySelector('input,textarea').value.trim();

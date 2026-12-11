@@ -14,12 +14,15 @@ const FLUSH_OPS = 25;        // عدد العمليات اللي بعدها بن
 const FLUSH_MS = 60000;      // أو كل دقيقة (أيهما أسبق)
 const READ_ALERT = 40000;    // تنبيه لو قراءات اليوم عدّت الرقم ده
 
-let pending = { reads: 0, writes: 0 };
+let pending = { reads: 0, writes: 0, d401: 0, d403: 0, d429: 0 };
 let lastFlush = 0;
 
 const dayKey = (t = Date.now()) => new Date(t).toISOString().slice(0, 10);
 const envNum = (env, key, fallback) => { const n = Number(env?.[key]); return Number.isFinite(n) && n > 0 ? n : fallback; };
 const disabled = (env) => !env || String(env.METRICS_DISABLED ?? '') === '1';
+
+/** M9: عدّ الطلبات المرفوضة (401 من غير دخول / 403 صلاحية / 429 حد طلبات). في الذاكرة بس، وبتتكتب مع نفس تفريغ العدّادات (مش كتابة لكل طلب) فهجوم مش بيستهلك حصة الكتابة. */
+export function noteDenied(status) { const k = `d${status}`; if (k in pending) pending[k]++; }
 
 /** يجمّع عدّاد الـ isolate، ولو استحقنا نكتب بنكتب metrics/{day} في مهمة خلفية. مابيرميش أخطاء أبداً. */
 export async function flushMetrics(env, force = false) {
@@ -27,13 +30,13 @@ export async function flushMetrics(env, force = false) {
   try {
     const s = takeStats();
     pending.reads += s.reads; pending.writes += s.writes;
-    const total = pending.reads + pending.writes;
+    const total = pending.reads + pending.writes + pending.d401 + pending.d403 + pending.d429;
     if (!total) return;
     const at = Date.now();
     if (!force && total < envNum(env, 'METRICS_FLUSH_OPS', FLUSH_OPS) && at - lastFlush < envNum(env, 'METRICS_FLUSH_MS', FLUSH_MS)) return;
-    const p = pending; pending = { reads: 0, writes: 0 }; lastFlush = at;
+    const p = pending; pending = { reads: 0, writes: 0, d401: 0, d403: 0, d429: 0 }; lastFlush = at;
     const d = dayKey(at);
-    await F.run(env, [F.inc(`metrics/${d}`, { reads: p.reads, writes: p.writes }, { day: d, updated_at: at })]);
+    await F.run(env, [F.inc(`metrics/${d}`, { reads: p.reads, writes: p.writes, ...(p.d401 ? { d401: p.d401 } : {}), ...(p.d403 ? { d403: p.d403 } : {}), ...(p.d429 ? { d429: p.d429 } : {}) }, { day: d, updated_at: at })]);
     if (p.reads) await maybeAlertQuota(env, d);
   } catch (e) { console.error('metrics_flush_failed', e?.message || e); }
 }

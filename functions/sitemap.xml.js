@@ -2,7 +2,7 @@
 // ديناميكية عشان أي صفحة جديدة تتضاف لوحدها من غير تعديل يدوي، ومن غير ملف ثابت يتقادم.
 import { F } from './_lib/db.js';
 import { loadSettings } from './_lib/logic.js';
-import { PAGE_SEC, PAGE_PATHS } from './_lib/pages.js';
+import { PAGE_SEC, PAGE_PATHS, LEGAL_PATHS } from './_lib/pages.js';
 import { ROUTES, routePath, CONTENT_LASTMOD } from './_lib/routes.js';
 import { LP_ORIGIN } from '../public/js/landing-content.js';
 import { publishedList, blogPath } from './_lib/blog.js';
@@ -12,7 +12,7 @@ export const buildSitemap = (urls) => `<?xml version="1.0" encoding="UTF-8"?>\n<
 
 export async function onRequest({ request, env }) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('method not allowed', { status: 405 });
-  const urls = [{ path: '/', priority: 1.0, changefreq: 'weekly' }, ...Object.values(PAGE_PATHS).map((p) => ({ path: p, priority: p === '/for-drivers' || p === '/for-companies' ? 0.7 : 0.8 })), { path: '/routes', priority: 0.8 }, ...ROUTES.map((r) => ({ path: routePath(r), priority: 0.6 }))];
+  const urls = [{ path: '/', priority: 1.0, changefreq: 'weekly' }, ...Object.values(PAGE_PATHS).map((p) => ({ path: p, priority: p === '/for-drivers' || p === '/for-companies' ? 0.7 : 0.8 })), { path: '/routes', priority: 0.8 }, ...Object.values(LEGAL_PATHS).map((p) => ({ path: p, priority: 0.3, changefreq: 'yearly' })), ...ROUTES.map((r) => ({ path: routePath(r), priority: 0.6 }))];
   try {
     if (env.FIREBASE_SERVICE_ACCOUNT) {
       const s = await loadSettings(env);

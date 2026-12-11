@@ -2,17 +2,17 @@
 // البيانات في Firestore، والمتصفح مالوش وصول مباشر ليها: كل قراءة وكتابة بتعدّي من هنا وبتتفلتر حسب دور المستخدم.
 import { HttpError, verifyIdToken, newId } from '../_lib/core.js';
 import { F, STAMP_KINDS, STAMP_PATH, now, rateLimit, rateTake, rateTakeMem, walletCredit, walletTx, userOut, fleetOut, withdrawalOut, txOut, disputeOut, loadOrder, hydrateOrder, orderUpdate, orderOut, auditLog } from '../_lib/db.js';
-import { randomBase32, totpMatch, otpauthURL } from '../_lib/totp.js';
+import { randomBase32, totpMatch, otpauthURL, sealSecret, openSecret, isSealed } from '../_lib/totp.js';
 import { collectDocs, docState, missingForActivation, ALL_DOC_KEYS, REF_FIELD, DOC_LABELS } from '../_lib/docs.js';
 import { loadSettings, clearSettingsCache, sanitizeSettings, distanceKm, calcPrice, calcPassengerPrice, effectiveCommissionPct, canServe, cancelSplit, couponDiscount, haversineM, split, dueOf, lateKinds, guardOf, codPeriodOf, codPeriodBounds, codSplit, codStatements, codBlocked } from '../_lib/logic.js';
 import { cpOn, cpBlocked, cfOn, cfBlocked, cfDue, dcDue, dcBlocked, dcPayable, dcFeesOn, dcFixedFee, kmFeeOf, vehicleOfSize, fineCredit } from '../_lib/logic.js';
-import { saveFile, ownFiles, readFile } from '../_lib/files.js';
+import { saveFile, ownFiles, readFile, sweepOrphanFiles } from '../_lib/files.js';
 import { notify, dispatchNewOrder, notifyOpenNearby, adminIds, orderNo, pushEnabled, renderMsg } from '../_lib/push.js';
 import { isDay, cairoDayRange, cairoDayOf } from '../_lib/day.js';
 import { buildAnalytics } from '../_lib/analytics.js';
 import { trustOf } from '../_lib/trust.js';
 import * as Blog from '../_lib/blog.js';
-import { flushMetrics, recordError, sentryCapture } from '../_lib/metrics.js';
+import { flushMetrics, recordError, sentryCapture, noteDenied } from '../_lib/metrics.js';
 
 // ---------- تحقق من المدخلات ----------
 const str = (v, min, max, code = 'bad_input') => {
@@ -164,10 +164,16 @@ async function need(c, roles, opts = {}) {
   return userOut(r);
 }
 // حدّ محاولات التحقق بخطوتين (كود 6 أرقام): 8 محاولات كل 10 دقايق للمستخدم — بدونها التخمين محدود بالحد العام بس
+/** M7: جلسات 2FA بتاعة الأدمن: all=true كلها (تعطيل/إعادة إعداد)، وإلا المنتهية بس (تنضيف). */
+async function tfaSessionDels(env, uid, all) {
+  const rows = await F.query(env, 'admin_2fa', { eq: { uid }, limit: 100 });
+  return rows.filter((r) => all || Number(r.exp || 0) < now()).map((r) => F.del(`admin_2fa/${r._id}`));
+}
 async function totpGate(c) { if (c.env.API_RATE_DISABLED === '1') return; await rateTake(c.env, 'totp', c.uid, 600e3, 8, 'too_many_attempts'); }
 /** يتحقق من كود TOTP ويمنع إعادة استخدامه: لازم عدّاد أحدث من آخر عدّاد اتقبل (totp_last). بيرجّع العدّاد عشان يتكتب مع الـpatch بتاع نفس العملية. */
-async function totpUse(u, code) {
-  const k = await totpMatch(u.totp_secret, code);
+async function totpUse(env, u, code) {
+  let secret; try { secret = await openSecret(env, u.totp_secret); } catch { throw new HttpError(503, 'totp_key_missing'); }
+  const k = await totpMatch(secret, code);
   if (k == null || k <= Number(u.totp_last || 0)) throw new HttpError(400, 'totp_bad_code');
   return k;
 }
@@ -304,20 +310,21 @@ async function expireOrder(env, o) {
   await notify(env, await adminIds(env), 'refund_due', { no: orderNo(o.id), amount: amt }, { url: '/#/admin/refunds' });
   return true;
 }
-let lastSweep = 0;
+let lastSweep = 0, lastFileSweep = 0;
 let lastStamp = null; // آخر عدّادات اتقرت بنجاح (للـsync لو القراءة فشلت)
 async function sweepExpired(env) {
   if (Date.now() - lastSweep < Number(env.SWEEP_MIN_INTERVAL_MS ?? 120000)) return; // نفحص كل دقيقتين كحد أقصى (كل مرة بتتحاسب ≈ مستند لكل طلب شغّال؛ القياس: 121 قراءة لـ160 طلب) — التأخير مش محسوس لأن المهام بالدقايق/الساعات
   lastSweep = Date.now();
+  if (Date.now() - lastFileSweep > Number(env.FILE_SWEEP_INTERVAL_MS ?? 3600e3)) { lastFileSweep = Date.now(); await sweepOrphanFiles(env).catch((e) => console.error('file_sweep_failed', e?.message)); } // M8: ملفات يتيمة (مرة كل ساعة كحد أقصى)
   const s = await loadSettings(env);
   const cutoff = now() - s.prepaidGraceMin * 60000;
-  const rows = (await F.query(env, 'orders', { eq: { status: 'open', escrow_status: 'held' }, limit: 100 })).filter((r) => r.scheduled_at < cutoff).slice(0, 10);
+  const rows = (await F.queryAll(env, 'orders', { eq: { status: 'open', escrow_status: 'held' } }, { max: 500 })).rows.filter((r) => r.scheduled_at < cutoff).slice(0, 10);
   for (const r of rows) await expireOrder(env, hydrateOrder(r)).catch((e) => console.error('expire_failed', e?.message));
   // تحرير تلقائي: مسلَّم + محجوز + عدّى المدة + مفيش نزاع (النزاع بيغيّر الحالة لـ disputed فمش بيدخل هنا) + اتسلّم بكود (التسليم بدون كود بيستنّى تأكيد العميل)
   if (s.autoReleaseHours > 0) {
     const cut = now() - s.autoReleaseHours * 3600000;
-    const due = (await F.query(env, 'orders', { eq: { status: 'delivered', escrow_status: 'held' }, limit: 100 })).map(hydrateOrder)
-      .filter((o) => o.guard !== 'high' && o.deliveredAt && o.deliveredAt < cut && !o.late && (o.deliveryVerified === 'code' || (o.deliveryVerified === 'geo' && !o.deliveredWithoutCode))).slice(0, 10);
+    const due = (await F.queryAll(env, 'orders', { eq: { status: 'delivered', escrow_status: 'held' } }, { max: 500 })).rows.map(hydrateOrder)
+      .filter((o) => o.guard !== 'high' && o.deliveredAt && o.deliveredAt < cut && !o.late && o.deliveryVerified === 'code').slice(0, 10);
     for (const o of due) await autoRelease(env, o, s).catch((e) => console.error('auto_release_failed', e?.message));
   }
   const moving = (await Promise.all(['picked_up', 'in_transit', 'paid', 'heading_pickup'].map((st) => F.query(env, 'orders', { eq: { status: st }, limit: 50 })))).flat().map(hydrateOrder); // paid/heading_pickup: لتتبّع ميعاد الاستلام
@@ -337,7 +344,7 @@ async function sweepExpired(env) {
 /** مطالبة تعويض على العميل: مفتوحة لحد ما السواق والعميل يتسوّوا مباشرة أو المهلة تخلص فتتطبّق. بترجع { stmt } أو { limited } (حد المطالبات اليومي) أو {} (مفيش مبلغ) */
 async function claimStmt(env, o, kind, amount, s) {
   if (!(amount > 0)) return {};
-  const t = now(), mine = await F.query(env, 'fines', { eq: { driver_id: o.driverId }, limit: 100 });
+  const t = now(), mine = (await F.queryAll(env, 'fines', { eq: { driver_id: o.driverId } })).rows; // كل الغرامات (على صفحات) مش أول 100 بالمعرّف
   if (s.fineMaxClaimsPerDay > 0 && mine.filter((x) => (x.created_at || 0) > t - 86400000).length >= s.fineMaxClaimsPerDay) return { limited: true };
   return { stmt: F.create(`fines/${o.id}`, { id: o.id, order_id: o.id, driver_id: o.driverId, driver_name: o.driverName || null, customer_id: o.customerId, customer_name: o.customerName || null, kind, amount, credit: 0, remaining: 0, status: 'open', created_at: t, apply_at: t + s.fineClaimHours * 3600000, applied_at: null, declared_at: null, objected: false, object_note: null, note: null }) };
 }
@@ -346,7 +353,7 @@ async function applyClaim(env, cl, s, by) {
   const t = now();
   let credit = fineCredit(cl.amount, s.fineDriverSharePct);
   if (credit > 0 && s.fineMonthlyCap > 0) {
-    const used = (await F.query(env, 'fines', { eq: { driver_id: cl.driver_id }, limit: 100 })).filter((x) => x.id !== cl.id && (x.credit || 0) > 0 && (x.applied_at || 0) > t - 30 * 86400000).reduce((a, x) => a + x.credit, 0);
+    const used = (await F.queryAll(env, 'fines', { eq: { driver_id: cl.driver_id } })).rows.filter((x) => x.id !== cl.id && (x.credit || 0) > 0 && (x.applied_at || 0) > t - 30 * 86400000).reduce((a, x) => a + x.credit, 0);
     credit = Math.max(0, Math.min(credit, s.fineMonthlyCap - used));
   }
   await F.run(env, [
@@ -500,6 +507,8 @@ const ROUTES = {
     const role = body.role;
     if (!['customer', 'driver'].includes(role)) throw new HttpError(400, 'bad_role');
     const phone = phoneOf(body.phone);
+    // M5: لو الحساب متوثّق برقم موبايل (Firebase phone) لازم الرقم المكتوب هو نفسه؛ ده بيمنع حجز رقم حد تاني (uniq/*) بحساب متوثّق برقم مختلف
+    if (token.phone_number) { const d = String(token.phone_number).replace(/\D/g, ''), local = d.startsWith('20') ? '0' + d.slice(2) : d; if (local !== phone) throw new HttpError(400, 'phone_mismatch'); }
     const nid = role === 'driver' ? String(body.nationalId ?? '').replace(/\D/g, '') : ''; // الرقم القومي للسواق/الشركة بس — العميل مش بيكتبه
     if (role === 'driver' && !/^[23]\d{13}$/.test(nid)) throw new HttpError(400, 'bad_national_id');
     const name = str(body.name, 2, 80), area = str(body.area ?? '', 0, 60), lang = body.lang === 'en' ? 'en' : 'ar';
@@ -757,7 +766,9 @@ const ROUTES = {
     if (cpCount && cpBlocked(u.cpOrders, s)) throw new HttpError(403, 'cp_blocked');
     const key = typeof b.key === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(b.key) ? b.key : null, keyedId = key ? await idemId(c.uid, key) : null;
     if (keyedId) { const dup = await dupOrder(c.env, keyedId, c.uid); if (dup) return dup; } // نفس الطلب اتبعت قبل كده: نرجّع نتيجته من غير ما نعمل طلب تاني
-    const mine = await F.query(c.env, 'orders', { eq: { customer_id: c.uid }, limit: 100 });
+    const lock = await F.get(c.env, `order_locks/${c.uid}`); // M2: قفل خفيف لكل عميل (مش على مستند المستخدم عشان ما نحرّكش عدّاد users): الـcommit بيكتبه بشرط النسخة/عدم الوجود، فطلبين متزامنين مايعدّوش الحد (10 مفتوحة / نقطة الاستلام) مع بعض
+    // M1: الفلترة بالحالة جوه الاستعلام (IN) مش بعد limit:100 عشوائي، فالحد (10) ونقطة الاستلام صح حتى لو العميل عنده مئات الطلبات القديمة
+    const mine = await F.query(c.env, 'orders', { eq: { customer_id: c.uid }, inn: { status: ['open', 'accepted', 'payment_review', 'awaiting_payment', 'paid', 'heading_pickup'] }, limit: 100 });
     const mineOpen = mine.filter((r) => ['open', 'accepted', 'payment_review', 'awaiting_payment'].includes(r.status)).length;
     if (mineOpen >= 10) throw new HttpError(429, 'too_many_open');
     const trip = b.service === 'passengers'; // نقل ركاب (مقفول افتراضياً) أو شحن بضاعة/توصيل
@@ -817,6 +828,7 @@ const ROUTES = {
     try { await F.run(c.env, [
       F.create(`orders/${id}`, { id, customer_id: c.uid, driver_id: null, status: first, escrow_status: 'none', price, commission: null, driver_net: null, customer_refund: null, scheduled_at: when.getTime(), created_at: t, updated_at: t, version: 1, data: JSON.stringify(data) }),
       F.inc(`daily/${dayKey(t)}`, { n: 1 }, { day: dayKey(t) }), // عدّاد يومي للإحصائيات (من غير ما نقرا كل الطلبات)
+      lock ? F.patch(`order_locks/${c.uid}`, { at: t }, lock._ut) : F.create(`order_locks/${c.uid}`, { uid: c.uid, at: t }),
       ...(cpCount ? [F.inc(`users/${c.uid}`, { cp_orders: 1 })] : []), // باقة العميل: الطلب بيتحسب في نفس الـcommit (والإلغاء بيشيله)
       ...(code ? [ // استهلاك الكوبون (إجمالي + لكل مستخدم) في نفس الـ commit بتاع الطلب
         // شروط ذرّية: لو اتغيّر عدّاد الكوبون/استخدام المستخدم من وقت ما قرينا (طلب متوازي) الـ commit بيفشل بدل ما الحد يتخطّى
@@ -825,6 +837,7 @@ const ROUTES = {
       ] : []),
     ]); } catch (e) { // طلبين متزامنين بنفس المفتاح: التاني بيفشل في commit ونرجّع الطلب الأول
       if (keyedId && e?.status === 409) { const dup = await dupOrder(c.env, keyedId, c.uid); if (dup) return dup; }
+      if (e?.status === 409 && e?.code === 'conflict') throw new HttpError(409, 'order_busy'); // طلب تاني للعميل اتسجّل في نفس اللحظة: يعيد المحاولة
       throw e;
     }
     if (!prepay) bg(c, dispatchNewOrder(c.env, { id, ...spec, pickup, dropoff, price }, s)); // المدفوع مقدماً بيتبعت للسواقين بعد تأكيد الدفع
@@ -1431,6 +1444,9 @@ const ROUTES = {
   // بيخصم من المحفظة فوراً ويحجز المبلغ لحد قرار الأدمن. شرط النسخة على المحفظة بيمنع السحب المزدوج.
   async 'withdrawals/create'(c) {
     const u = await need(c, ['driver']);
+    // M6: السحب يحتاج دخول حديث (آخر RECENT_LOGIN_MIN دقيقة، الافتراضي 10؛ 0 = مقفول) عشان توكن/جلسة مسروقة ماتسحبش فلوس. الواجهة بتطلب الباسورد وتكمّل.
+    const recentMin = Number(c.env.RECENT_LOGIN_MIN ?? 10);
+    if (recentMin > 0 && (!c.token?.authTime || Date.now() / 1000 - c.token.authTime > recentMin * 60)) throw new HttpError(403, 'recent_login_required');
     const s = await loadSettings(c.env);
     const amount = int(c.body.amount, s.minWithdraw, 10000000, 'below_min');
     const method = c.body.method;
@@ -1503,7 +1519,7 @@ const ROUTES = {
     const limit = Number(c.env.METRICS_READ_ALERT) > 0 ? Number(c.env.METRICS_READ_ALERT) : 40000;
     return {
       limit,
-      days: rows.filter((r) => r.day).map((r) => ({ day: r.day, reads: Number(r.reads || 0), writes: Number(r.writes || 0), errors: Number(r.errors || 0) })),
+      days: rows.filter((r) => r.day).map((r) => ({ day: r.day, reads: Number(r.reads || 0), writes: Number(r.writes || 0), errors: Number(r.errors || 0), d401: Number(r.d401 || 0), d403: Number(r.d403 || 0), d429: Number(r.d429 || 0) })),
     };
   },
 
@@ -1551,7 +1567,7 @@ const ROUTES = {
     const u = await F.get(c.env, `users/${c.uid}`);
     await need(c, ['admin'], { skip2fa: !u?.totp_enabled });
     const secret = randomBase32(32);
-    await F.run(c.env, [F.patch(`users/${c.uid}`, { totp_secret: secret, totp_enabled: false, totp_last: 0, totp_setup_at: now(), updated_at: now() }, u?._ut)]);
+    await F.run(c.env, [...(await tfaSessionDels(c.env, c.uid, true)), F.patch(`users/${c.uid}`, { totp_secret: await sealSecret(c.env, secret), totp_enabled: false, totp_last: 0, totp_setup_at: now(), updated_at: now() }, u?._ut)]);
     return { secret, otpauth: otpauthURL(secret, u?.email || c.uid) };
   },
   async 'admin/2fa/enable'(c) {
@@ -1559,7 +1575,7 @@ const ROUTES = {
     const u = await F.get(c.env, `users/${c.uid}`);
     if (!u?.totp_secret) throw new HttpError(400, 'totp_no_setup');
     await totpGate(c);
-    const k = await totpUse(u, c.body.code);
+    const k = await totpUse(c.env, u, c.body.code);
     await F.run(c.env, [
       F.patch(`users/${c.uid}`, { totp_enabled: true, totp_enabled_at: now(), totp_last: k, updated_at: now() }, u._ut),
       auditLog(admin, 'admin.2fa.enable', { targetType: 'user', targetId: c.uid }),
@@ -1571,8 +1587,9 @@ const ROUTES = {
     const u = await F.get(c.env, `users/${c.uid}`);
     if (!u?.totp_enabled) throw new HttpError(400, 'totp_not_enabled');
     await totpGate(c);
-    await totpUse(u, c.body.code);
+    await totpUse(c.env, u, c.body.code);
     await F.run(c.env, [
+      ...(await tfaSessionDels(c.env, c.uid, true)), // M7: تعطيل الـ2FA بيلغي كل جلساته
       F.patch(`users/${c.uid}`, { totp_enabled: false, totp_secret: null, totp_last: 0, totp_disabled_at: now(), updated_at: now() }, u._ut),
       auditLog(admin, 'admin.2fa.disable', { targetType: 'user', targetId: c.uid }),
     ]);
@@ -1583,10 +1600,12 @@ const ROUTES = {
     const u = await F.get(c.env, `users/${c.uid}`);
     if (!u?.totp_enabled) throw new HttpError(400, 'totp_not_enabled');
     await totpGate(c);
-    const k = await totpUse(u, c.body.code);
+    const k = await totpUse(c.env, u, c.body.code);
     const token = newId() + newId();
     const exp = now() + 12 * 3600e3;
-    try { await F.run(c.env, [F.patch(`users/${c.uid}`, { totp_last: k }, u._ut), F.set(`admin_2fa/${token}`, { token, uid: c.uid, exp, at: now() })]); }
+    // M7: نشيل جلسات الأدمن المنتهية (بتتراكم) ونشفّر السر القديم (نص عادي) لو TOTP_ENC_KEY متحط
+    const up = { totp_last: k, ...(c.env.TOTP_ENC_KEY && !isSealed(u.totp_secret) ? { totp_secret: await sealSecret(c.env, u.totp_secret) } : {}) };
+    try { await F.run(c.env, [...(await tfaSessionDels(c.env, c.uid, false)), F.patch(`users/${c.uid}`, up, u._ut), F.set(`admin_2fa/${token}`, { token, uid: c.uid, exp, at: now() })]); }
     catch (e) { if (e.code === 'conflict') throw new HttpError(409, 'conflict'); throw e; }
     return { token, exp };
   },
@@ -1894,6 +1913,19 @@ const ROUTES = {
     return { ok: true, review: { status: 'pending' } };
   },
 
+  // M5: تحرير حجز الموبايل/الرقم القومي (uniq/*) لحساب مرفوض/محظور/معلّق (مثلاً حساب انتحل رقم حد تاني) عشان صاحب الرقم الحقيقي يقدر يسجّل. الحجز بتاع الحساب نفسه بس، والحساب النشط ممنوع.
+  async 'admin/user/free-ids'(c) {
+    const admin = await need(c, ['admin']);
+    const u = await F.get(c.env, `users/${uidOf(c.body.uid)}`);
+    if (!u) throw new HttpError(404, 'user_not_found');
+    if (u.status === 'active' || u.role === 'admin') throw new HttpError(409, 'bad_state');
+    const mine = [];
+    for (const path of [u.phone ? `uniq/phone_${u.phone}` : null, u.national_id ? `uniq/nid_${u.national_id}` : null].filter(Boolean)) { const r = await F.get(c.env, path); if (r && r.uid === u.uid) mine.push(path); }
+    if (!mine.length) return { ok: true, freed: 0 };
+    await F.run(c.env, [...mine.map((p) => F.del(p)), auditLog(admin, 'user.free_ids', { targetType: 'user', targetId: u.uid, note: str(c.body.reason ?? '', 0, 200), meta: { freed: mine.length } })]);
+    return { ok: true, freed: mine.length };
+  },
+
   // الأدمن يمسح نقاط تأخير السواق (النقاط القديمة بتفضل في السجل بس مابتتحسبش). الحظر بيتم من admin/user زي ما هو.
   async 'admin/late_clear'(c) {
     const admin = await need(c, ['admin']);
@@ -2108,16 +2140,21 @@ const ROUTES = {
     const collected = collectedOf(o); // المبلغ اللي اتحصّل فعلاً (بعد خصم الكوبون لو موجود)
     const customerRefund = Math.round((collected * pct) / 100);
     const driverGross = collected - customerRefund;
-    const pct_ = effectiveCommissionPct(await loadSettings(c.env), o.commissionPct, await F.get(c.env, `users/${o.driverId}`));
+    const drv = await F.get(c.env, `users/${o.driverId}`);
+    const pct_ = effectiveCommissionPct(await loadSettings(c.env), o.commissionPct, drv);
     const { commission, net } = driverGross > 0 ? split(driverGross, pct_) : { commission: 0, net: 0 };
     const writes = [
       F.patch(`disputes/${d.id}`, { status: 'resolved', decision: c.body.decision, customer_pct: pct, customer_refund: customerRefund, driver_net: net, commission, note, refund_paid: customerRefund === 0, resolved_by: admin.uid, resolved_at: now() }, d._ut), // شرط: لسه مفتوح
       ...orderUpdate(c.env, o, { status: 'resolved', escrowStatus: 'settled', commission, driverNet: net, customerRefund, resolution: c.body.decision }, L('resolved', admin.uid)),
     ];
     if (net > 0) writes.push(walletCredit(o.driverId, net), walletTx({ uid: o.driverId, type: 'dispute_earning', orderId: o.id, amount: net, gross: driverGross, commission }));
-    if (d.reason === 'missing') writes.push(F.patch(`users/${d.driver_id}`, { wallet_frozen: false, wallet_frozen_order: null })); // فكّ التجميد بقرار الأدمن (الإيقاف الدائم للحساب بيتم من إدارة المستخدمين)
+    // M3: التجميد علم واحد على السواق: حسم بلاغ فقدان ما يفكّوش لو فيه بلاغ فقدان تاني لسه مفتوح على نفس السواق (بيفضل مجمّد على الطلب التاني)
+    if (d.reason === 'missing') {
+      const others = (await F.query(c.env, 'disputes', { eq: { driver_id: d.driver_id, status: 'open', reason: 'missing' }, limit: 5 })).filter((x) => x.id !== d.id);
+      writes.push(F.patch(`users/${d.driver_id}`, others.length ? { wallet_frozen: true, wallet_frozen_order: others[0].order_id } : { wallet_frozen: false, wallet_frozen_order: null }, drv?._ut)); // بشرط نسخة: لو بلاغ جديد اتفتح في نفس اللحظة = 409 conflict ويعيد الأدمن
+    }
     writes.push(auditLog(admin, 'dispute.resolve', { targetType: 'order', targetId: o.id, note, meta: { decision: c.body.decision, customerRefund, driverNet: net } }));
-    await F.run(c.env, writes);
+    try { await F.run(c.env, writes); } catch (e) { if (e.code === 'conflict') throw new HttpError(409, 'conflict'); throw e; }
     bg(c, notify(c.env, [o.customerId], 'dispute_resolved_customer', { no: orderNo(o.id), amount: customerRefund }, { url: `/#/order/${o.id}` }));
     if (o.driverId) bg(c, notify(c.env, [o.driverId], 'dispute_resolved_driver', { no: orderNo(o.id), amount: net }, { url: `/#/order/${o.id}` }));
     return { ok: true, customerRefund, driverNet: net };
@@ -2324,7 +2361,7 @@ const ROUTES = {
     const proof = fileRef(c.body.proofRef); await ownFiles(c.env, c.uid, [proof]);
     const reference = str(c.body.reference, 4, 40);
     await rateTake(c.env, 'dcpay', c.uid, 3600e3, 6, 'too_many_requests');
-    if ((await F.query(c.env, 'dc_pay', { eq: { driver_id: c.uid }, limit: 100 })).some((x) => x.status === 'pending')) throw new HttpError(409, 'dc_pending'); // طلب سداد واحد معلّق في المرة
+    if ((await F.query(c.env, 'dc_pay', { eq: { driver_id: c.uid, status: 'pending' }, limit: 1 })).length) throw new HttpError(409, 'dc_pending'); // طلب سداد واحد معلّق في المرة
     const id = newId(), refKey = await dcRefKey(method, reference), t = now();
     try {
       await F.run(c.env, [
@@ -2356,7 +2393,7 @@ const ROUTES = {
     const proof = fileRef(c.body.proofRef); await ownFiles(c.env, c.uid, [proof]);
     const reference = str(c.body.reference, 4, 40);
     await rateTake(c.env, 'cppay', c.uid, 3600e3, 6, 'too_many_requests');
-    if ((await F.query(c.env, 'cp_pay', { eq: { customer_id: c.uid }, limit: 100 })).some((x) => x.status === 'pending')) throw new HttpError(409, 'cp_pending'); // طلب سداد واحد معلّق في المرة
+    if ((await F.query(c.env, 'cp_pay', { eq: { customer_id: c.uid, status: 'pending' }, limit: 1 })).length) throw new HttpError(409, 'cp_pending'); // طلب سداد واحد معلّق في المرة
     const id = newId(), refKey = await dcRefKey('cp-' + method, reference), t = now();
     try {
       await F.run(c.env, [
@@ -2489,7 +2526,7 @@ const ROUTES = {
     const proof = fileRef(c.body.proofRef); await ownFiles(c.env, c.uid, [proof]);
     const reference = str(c.body.reference, 4, 40);
     await rateTake(c.env, 'cfpay', c.uid, 3600e3, 6, 'too_many_requests');
-    if ((await F.query(c.env, 'cf_pay', { eq: { company_id: c.uid }, limit: 100 })).some((x) => x.status === 'pending')) throw new HttpError(409, 'cf_pending'); // طلب سداد واحد معلّق في المرة
+    if ((await F.query(c.env, 'cf_pay', { eq: { company_id: c.uid, status: 'pending' }, limit: 1 })).length) throw new HttpError(409, 'cf_pending'); // طلب سداد واحد معلّق في المرة
     const id = newId(), refKey = await dcRefKey(method, reference), t = now();
     try {
       await F.run(c.env, [
@@ -3022,7 +3059,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
     bg2(flushMetrics(env));
     return json(out);
   } catch (e) {
-    if (e instanceof HttpError) { bg2(flushMetrics(env)); const out = json(e.detail && route.startsWith('admin/') ? { error: e.code, detail: e.detail } : { error: e.code }, e.status); if (e.retryAfter) out.headers.set('Retry-After', String(e.retryAfter)); return out; } // تفاصيل Firestore (رابط الفهرس) للأدمن بس
+    if (e instanceof HttpError) { noteDenied(e.status); bg2(flushMetrics(env)); const out = json(e.detail && route.startsWith('admin/') ? { error: e.code, detail: e.detail } : { error: e.code }, e.status); if (e.retryAfter) out.headers.set('Retry-After', String(e.retryAfter)); return out; } // تفاصيل Firestore (رابط الفهرس) للأدمن بس
     console.error(e);
     bg2(recordError(env, { source: 'server', route, uid, status: 500, message: e?.message || String(e), stack: e?.stack }));
     bg2(sentryCapture(env, e, { route, uid }));

@@ -103,7 +103,7 @@ export async function getMany(env, col, ids, fields = null) { // fields = مصف
 }
 
 const OPS = { '>': 'GREATER_THAN', '>=': 'GREATER_THAN_OR_EQUAL', '<': 'LESS_THAN', '<=': 'LESS_THAN_OR_EQUAL' };
-function structured(col, { eq = {}, inn = {}, range = [], order = null, limit = null } = {}) {
+function structured(col, { eq = {}, inn = {}, range = [], order = null, limit = null, cursor = null, select = null } = {}) {
   const parts = col.split('/'), collectionId = parts.pop(), parent = parts.join('/');
   const filters = [
     ...Object.entries(eq).map(([f, v]) => ({ fieldFilter: { field: { fieldPath: f }, op: 'EQUAL', value: encV(v) } })),
@@ -113,6 +113,8 @@ function structured(col, { eq = {}, inn = {}, range = [], order = null, limit = 
   const q = { from: [{ collectionId }] };
   if (filters.length === 1) q.where = filters[0]; else if (filters.length > 1) q.where = { compositeFilter: { op: 'AND', filters } };
   if (order) q.orderBy = [{ field: { fieldPath: order[0] }, direction: order[1] === 'desc' ? 'DESCENDING' : 'ASCENDING' }];
+  if (select) q.select = { fields: select.map((f) => ({ fieldPath: f })) }; // نقرا حقول معيّنة بس (من غير ما نسحب data الصور)
+  if (cursor) q.startAt = { values: [{ referenceValue: cursor }], before: false }; // بعد مستند (بالترتيب الافتراضي = بالمعرّف): للترقيم من غير فهرس
   if (limit) q.limit = limit;
   return { parent, q };
 }
@@ -129,12 +131,27 @@ export async function query(env, col, opts = {}) {
     return out;
   }
   if (keys.length === 1 && !inn[keys[0]].length) return [];
-  const { parent, q } = structured(col, opts);
+  if (opts.after && opts.order) throw new Error('after_with_order'); // المؤشر بالمعرّف بس (ترتيب افتراضي)
+  const { parent, q } = structured(col, { ...opts, cursor: opts.after ? docName(env, `${col}/${opts.after}`) : null });
   const url = `${docsUrl(env)}${parent ? '/' + urlPath(parent) : ''}:runQuery`;
   const out = await call(env, 'POST', url, { structuredQuery: q }, 'runQuery');
   const rows = out.filter((e) => e.document).map((e) => rowOf(e.document));
   bump('reads', rows.length);
   return rows;
+}
+/**
+ * كل الصفوف المطابقة (مع مساواة/IN بس) على صفحات، بحد أقصى max صف. query بحد limit من غير ترتيب بيرجّع عينة بالمعرّف (مش الأحدث) فالقيود اللي بتعدّ بتغلط بعد limit مستند؛ ده بيكمّل لحد ما الصفحة ما تتملاش.
+ * الصفحة التانية بتتقرا بس لو الأولى امتلت، فالتكلفة العادية = قراءة واحدة زي الأول. بيرجّع { rows, truncated }.
+ */
+export async function queryAll(env, col, opts = {}, { page = 100, max = 1000 } = {}) {
+  const rows = []; let after = null;
+  for (;;) {
+    const got = await query(env, col, { ...opts, limit: page, ...(after ? { after } : {}) });
+    rows.push(...got);
+    if (got.length < page) return { rows, truncated: false };
+    if (rows.length >= max) return { rows, truncated: true };
+    after = got[got.length - 1]._id;
+  }
 }
 /** تجميع (count / sum) بدون قراءة كل المستندات. aggs: { alias: ['count'] | ['sum','حقل'] } */
 export async function aggregate(env, col, filt = {}, aggs = { n: ['count'] }) {

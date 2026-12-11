@@ -38,3 +38,21 @@ export async function readFile(env, viewer, id) {
   if (!(f.owner === viewer.uid || viewer.role === 'admin' || SHARED.includes(f.kind))) throw new HttpError(403, 'forbidden');
   return new Response(b64ToBytes(f.data), { headers: { 'Content-Type': f.mime, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' } });
 }
+
+/**
+ * M8: تنضيف الصور اليتيمة: ملفات اترفعت قبل ما الحساب يتسجّل (REG_KINDS) وصاحبها ما سجّلش خلال ageMs (افتراضي 3 أيام).
+ * بنقرا created_at/owner بس (select) على دفعة صغيرة (الأقدم الأول)، وبنمسح الملف لو مفيش مستخدم بنفس owner. ملفات المستخدمين الموجودين ما بتتلمسش.
+ * بتتنادى من sweepExpired (مرة كل ساعة كحد أقصى لكل isolate). بترجّع عدد الملفات اللي اتمسحت.
+ */
+export async function sweepOrphanFiles(env, { ageMs = 3 * 864e5, batch = 20 } = {}) {
+  // مؤشر (sweep/files.cursor = created_at آخر ملف اتفحص): الدفعة بتكمّل من بعده، فملفات المستخدمين القدام (اللي بتفضل) ماتسدّش الطريق على اليتامى اللي وراها. لما نوصل للآخر بنبدأ من الأول.
+  const st = await F.get(env, 'sweep/files'), from = Number(st?.cursor || 0);
+  const old = await F.query(env, 'files', { range: [['created_at', '>', from], ['created_at', '<', now() - ageMs]], order: ['created_at', 'asc'], limit: batch, select: ['owner', 'created_at'] });
+  if (!old.length) { if (from) await F.run(env, [F.set('sweep/files', { cursor: 0, at: now() })]); return 0; }
+  const owners = [...new Set(old.map((f) => f.owner).filter(Boolean))];
+  const found = await F.getMany(env, 'users', owners, ['role']);
+  const alive = new Set(owners.filter((o, i) => found[i]));
+  const dead = old.filter((f) => !f.owner || !alive.has(f.owner));
+  await F.run(env, [F.set('sweep/files', { cursor: old[old.length - 1].created_at, at: now() }), ...dead.map((f) => F.del(`files/${f._id}`))]);
+  return dead.length;
+}

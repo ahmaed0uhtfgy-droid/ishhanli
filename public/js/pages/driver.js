@@ -2,15 +2,20 @@ import { vehicleSelect, wireVehicleSelect } from '../vpicker.js';
 import { api, poll, etagApi } from '../api.js';
 import { gpoll } from '../sync.js';
 import { state } from '../state.js';
-import { t } from '../i18n.js';
+import { t, registerRows } from '../i18n.js';
 import { $, html, render, toast, errMsg, busy, spinner, skeleton, waybill, stamp, orderNo, fmtMoney, fmtNum, fmtDate, ratingText, label, openModal, trustBadge, printNode, confirmDialog, loadFail, loadedOk } from '../ui.js';
 import { uploadImage } from '../storage.js';
+import { reauthenticate } from '../reauth.js';
 import { attachDocCheck } from '../docCheck.js';
 import { getPos, cachedPos } from '../geo.js';
 import { chime, unlockAudio } from '../sound.js';
 import { pushSupport, enablePush } from '../push.js';
 import { dcBanner } from './driver-fees.js';
 
+registerRows([
+  ['reauth.prompt', 'للأمان: اكتب الباسورد بتاعك عشان تكمّل السحب', 'For your security, enter your password to continue the withdrawal'], ['reauth.wrong', 'الباسورد غلط. جرّب تاني.', 'Wrong password. Try again.'],
+  ['err.recent_login_required', 'للأمان لازم تسجّل دخول من جديد قبل السحب: اخرج وادخل تاني وجرّب.', 'For your security, please sign in again before withdrawing: sign out, sign back in and retry.'],
+]);
 const TABS_ALL = [['available', 'driver.tabAvail'], ['jobs', 'driver.tabJobs'], ['wallet', 'driver.tabWallet']];
 const tabsFor = () => (state.settings?.dcEnabled === false ? TABS_ALL : TABS_ALL.filter(([k]) => k !== 'wallet')); // المحفظة (سحب أرباح الضمان) مش موجودة في الدفع المباشر
 const onError = (e) => toast(errMsg(e), true);
@@ -213,8 +218,16 @@ function wallet(body) {
   $('#wf', body).addEventListener('submit', (e) => {
     e.preventDefault(); const f = e.target;
     busy($('button', f), async () => {
-      try { await api('withdrawals/create', { amount: f.amount.value, method: f.method.value, account: f.account.value }); toast(t('wallet.sent')); f.reset(); $('#werr', body).textContent = ''; await p.now(); }
-      catch (er) { $('#werr', body).textContent = errMsg(er); }
+      const send = () => api('withdrawals/create', { amount: f.amount.value, method: f.method.value, account: f.account.value });
+      try {
+        try { await send(); }
+        catch (er) { // السحب بيحتاج دخول حديث: نطلب الباسورد مرة وبعدين نعيد المحاولة
+          if (er.code !== 'recent_login_required') throw er;
+          const r = await reauthenticate(); if (r === 'cancel') return; if (r === 'unsupported') throw er;
+          await send();
+        }
+        toast(t('wallet.sent')); f.reset(); $('#werr', body).textContent = ''; await p.now();
+      } catch (er) { $('#werr', body).textContent = er.code?.startsWith('auth/') ? t('reauth.wrong') : errMsg(er); }
     });
   });
   return () => { p(); pw(); };

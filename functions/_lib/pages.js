@@ -2,6 +2,7 @@
 // نفس مصدر الحقائق بتاع الصفحة الرئيسية (إعدادات النظام) ونفس تعديلات الأدمن للنصوص، من غير أي كلام ثابت عن الدفع أو العمولة.
 import { LP_ORIGIN, SITE_DEFAULTS, cleanSite, lpFacts, lpSlots, lpText } from '../../public/js/landing-content.js';
 import { esc } from './landing.js';
+import { LEGAL_ROWS } from '../../public/js/legal-text.js';
 import { routesExampleTable, vehicleExample } from './routes.js';
 
 const plain = (s) => String(s).replace(/\*([^*]+)\*/g, '$1');
@@ -11,6 +12,7 @@ export const PAGE_SEC = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
   'Content-Security-Policy': "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
+export const LEGAL_PATHS = { terms: '/terms', privacy: '/privacy' };
 export const PAGE_PATHS = { how: '/how-it-works', pricing: '/pricing', vehicles: '/vehicles', drivers: '/for-drivers', companies: '/for-companies' };
 const VEH = { pickup: 'ربع نقل', half_ton: 'نص نقل', truck: 'نقل ثقيل', jumbo: 'جامبو' };
 const kg = (n) => `${Number(n).toLocaleString('en-US')} كجم`;
@@ -94,5 +96,16 @@ ${ld(crumbs)}${faqLd}${extraLd}</head>
 <main class="lpp-main"><h1>${esc(h1)}</h1><p class="lpp-lead">${esc(lead)}</p>${body}
 ${faq ? `<h2>أسئلة شائعة</h2>${faq.map(([q, a]) => `<details class="lp-faq-i"><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}` : ''}
 <p class="lpp-cta"><a class="lp-btn fill" href="${cta[1]}">${esc(cta[0])} ←</a></p></main>
-<footer class="lp-foot"><a class="lp-brand" href="/"><span>اشحنلي</span></a><nav class="lp-fnav" aria-label="روابط"><a href="/">الرئيسية</a>${nav}<a href="/#/rules">قواعد التعامل</a><a href="/#/terms">شروط الاستخدام</a><a href="/#/privacy">سياسة الخصوصية</a></nav><small>منصة نقل بضائع — مصر</small></footer></div></body></html>`;
+<footer class="lp-foot"><a class="lp-brand" href="/"><span>اشحنلي</span></a><nav class="lp-fnav" aria-label="روابط"><a href="/">الرئيسية</a>${nav}<a href="/#/rules">قواعد التعامل</a><a href="/terms">شروط الاستخدام</a><a href="/privacy">سياسة الخصوصية</a></nav><small>منصة نقل بضائع — مصر</small></footer></div></body></html>`;
+}
+
+// صفحات قانونية (شروط الاستخدام / سياسة الخصوصية) مرسومة من السيرفر عشان الزواحف ومحركات الـAI تقراها (روابط #/ مش بتتقري). النص نفسه من جدول الترجمة بتاع الواجهة (مصدر واحد)، ونسخة «الدفع المباشر» بتتختار من إعدادات المنصة.
+const LEGAL_AR = Object.fromEntries(LEGAL_ROWS.map(([k, ar]) => [k, ar])), tr = (k) => LEGAL_AR[k] ?? '';
+const TERMS_KEYS = ['use', 'account', 'pricing', 'cancel', 'duties', 'suspend', 'changes'], PRIVACY_KEYS = ['collect', 'use', 'share', 'store', 'retention', 'local', 'contact'];
+export function renderLegalPage(which, { settings = {}, site: rawSite, env = {} } = {}) {
+  const site = cleanSite(rawSite ?? SITE_DEFAULTS), direct = !!lpFacts(settings, env).direct, priv = which === 'privacy', doc = priv ? 'privacy' : 'terms';
+  const keyOf = (k) => (!priv && direct && ['use', 'pricing', 'cancel'].includes(k) ? `legal.terms.${k}.d.direct` : `legal.${doc}.${k}.d`);
+  const body = (priv ? PRIVACY_KEYS : TERMS_KEYS).map((k, i) => `<section><h2>${i + 1}. ${esc(tr(`legal.${doc}.${k}.t`))}</h2><p>${esc(tr(keyOf(k)))}</p></section>`).join('') + `<p><small>${esc(tr('legal.updated'))}</small></p>`;
+  const h1 = tr(`legal.${doc}`);
+  return renderShell({ title: `${h1} | اشحنلي`, desc: priv ? 'سياسة الخصوصية في اشحنلي: إيه البيانات اللي بنجمعها، وبنستخدمها في إيه، وبنشاركها مع مين، ومدة الاحتفاظ بيها.' : 'شروط استخدام اشحنلي: دور المنصة، الحسابات، الأسعار والدفع، الإلغاء، التزامات الأطراف، وإيقاف الحسابات.', h1, lead: tr('legal.updated'), body, cta: ['ابدأ دلوقتي', '/#/register?role=customer'], path: LEGAL_PATHS[which], site });
 }

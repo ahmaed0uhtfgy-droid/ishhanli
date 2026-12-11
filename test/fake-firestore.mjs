@@ -86,6 +86,7 @@ export function makeFirestore(project) {
       const k = ob[0].field.fieldPath, dir = ob[0].direction === 'DESCENDING' ? -1 : 1;
       rows = rows.filter(({ v }) => v[k] !== undefined && v[k] !== null).sort((a, b) => dir * cmp(a.v[k], b.v[k]));
     } else rows.sort((a, b) => cmp(a.p, b.p)); // الافتراضي: بالمعرّف
+    if (sq.startAt) { const ap = sq.startAt.values[0].referenceValue.split('/documents/')[1]; rows = rows.filter((r) => cmp(r.p, ap) > 0); } // مؤشر الترقيم (بعد المستند ده)
     if (sq.limit) rows = rows.slice(0, sq.limit);
     stats.reads += Math.max(rows.length, 1);
     return rows;

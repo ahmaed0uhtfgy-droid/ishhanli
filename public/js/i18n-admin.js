@@ -50,6 +50,7 @@ registerRows([
   ['admin.tab.overview', 'نظرة عامة', 'Overview'],
   ['admin.tab.activity', 'نشاط الموقع', 'Site activity'],
   ['admin.tab.analytics', 'لوحة البيانات', 'Analytics'],
+  ['admin.mon.denied', 'مرفوض 401/403/429', 'Denied 401/403/429'], ['admin.mon.deniedHint', 'عدد الطلبات المرفوضة في اليوم (من غير دخول / صلاحية / حد طلبات). رقم تقريبي: بيتجمّع في الذاكرة ويتكتب مع العدّادات، فممكن ينقص لو السيرفر اتعاد تشغيله قبل التفريغ.', 'Requests denied per day (not signed in / forbidden / rate limited). Approximate: buffered in memory and flushed with the other counters, so it can undercount if an instance restarts before flushing.'],
   ['admin.tab.payments', 'المدفوعات', 'Payments'],
   ['admin.tab.users', 'كل المستخدمين', 'All users'],
   ['admin.tab.orders', 'الطلبات', 'Orders'],

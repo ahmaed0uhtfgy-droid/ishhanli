@@ -35,9 +35,11 @@ functions/index.js
 functions/llms-full.txt.js
 functions/llms.txt.js
 functions/pricing.js
+functions/privacy.js
 functions/routes/[slug].js
 functions/routes/index.js
 functions/sitemap.xml.js
+functions/terms.js
 functions/vehicles.js
 public/js/estimate.js
 public/js/landing-content.js

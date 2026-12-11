@@ -13,7 +13,7 @@ import { onRequest as llmsFn } from '../../functions/llms.txt.js';
 import { onRequest as llmsFull } from '../../functions/llms-full.txt.js';
 import { onRequest as gsc } from '../../functions/google5463541af54b53ef.html.js';
 import { ROUTES, routePath } from '../../functions/_lib/routes.js';
-import { PAGE_PATHS } from '../../functions/_lib/pages.js';
+import { PAGE_PATHS, LEGAL_PATHS } from '../../functions/_lib/pages.js';
 import { LP_ORIGIN } from '../../public/js/landing-content.js';
 
 const pub = (p) => new URL('../../public/' + p, import.meta.url);
@@ -33,6 +33,7 @@ beforeAll(async () => {
   const get = async (fn, path, params = {}) => { const r = await fn({ request: new Request('https://x.test' + path), env, params }); return { status: r.status, headers: r.headers, html: await r.text() }; };
   pages['/'] = await get(landing, '/');
   for (const p of Object.values(PAGE_PATHS)) pages[p] = await get((await import(`../../functions/${p.slice(1)}.js`)).onRequest, p);
+  for (const p of Object.values(LEGAL_PATHS)) pages[p] = await get((await import(`../../functions/${p.slice(1)}.js`)).onRequest, p); // الشروط والخصوصية: لازم تعدّي نفس الـ20 نقطة
   pages['/routes'] = await get(routesIndex, '/routes');
   for (const r of ROUTES) pages[routePath(r)] = await get(routePage, routePath(r), { slug: r.slug });
   pages['/blog'] = await get(blogIndex, '/blog');

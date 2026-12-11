@@ -112,8 +112,8 @@ export function renderAccount(el) {
         <form id="pwf" class="stack" novalidate>
           <label class="f">${t('account.currentPass')}<input type="password" name="cur" autocomplete="current-password" required></label>
           <div class="grid-2">
-            <label class="f">${t('account.newPass')}<input type="password" name="np" autocomplete="new-password" minlength="6" required></label>
-            <label class="f">${t('account.confirmPass')}<input type="password" name="cp" autocomplete="new-password" minlength="6" required></label>
+            <label class="f">${t('account.newPass')}<input type="password" name="np" autocomplete="new-password" minlength="8" required></label>
+            <label class="f">${t('account.confirmPass')}<input type="password" name="cp" autocomplete="new-password" minlength="8" required></label>
           </div>
           <p class="err" id="pwerr" role="alert"></p>
           <button class="btn primary" type="submit" id="pwsave">${t('account.changePass')}</button>
@@ -219,7 +219,7 @@ export function renderAccount(el) {
     e.preventDefault();
     const err = $('#pwerr', el); err.textContent = '';
     const cur = pwf.cur.value, np = pwf.np.value, cp = pwf.cp.value;
-    if (np.length < 6) { err.textContent = t('err.auth_weak_password'); return; }
+    if (np.length < 8) { err.textContent = t('err.auth_weak_password'); return; }
     if (np !== cp) { err.textContent = t('account.passMismatch'); return; }
     busy($('#pwsave', el), async () => {
       try {

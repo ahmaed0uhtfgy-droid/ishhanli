@@ -31,7 +31,7 @@ export async function boot(extraEnv = {}) {
   async function sign(payload, { alg = 'RS256', kid = 'k1', key = keys.privateKey } = {}) {
     const now = Math.floor(Date.now() / 1000);
     const h = b64u(JSON.stringify({ alg, kid, typ: 'JWT' }));
-    const p = b64u(JSON.stringify({ aud: PROJECT, iss: `https://securetoken.google.com/${PROJECT}`, iat: now, exp: now + 3600, ...payload }));
+    const p = b64u(JSON.stringify({ aud: PROJECT, iss: `https://securetoken.google.com/${PROJECT}`, iat: now, auth_time: now, exp: now + 3600, ...payload }));
     const sig = alg === 'none' ? '' : b64u(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, Buffer.from(`${h}.${p}`)));
     return `${h}.${p}.${sig}`;
   }

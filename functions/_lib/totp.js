@@ -75,3 +75,23 @@ export function otpauthURL(secret, label, issuer = 'Ashhanli') {
   return `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(label || 'admin')}`
     + `?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
 }
+
+// ---------- تشفير سر TOTP في الراحة (M7) ----------
+// لو متغيّر TOTP_ENC_KEY متحط (Secret في Cloudflare) بنخزّن السر مشفّر AES-GCM بصيغة enc1:<iv>:<ciphertext>؛ الأسرار القديمة (نص عادي) لسه بتشتغل وبتتشفّر تلقائياً عند أول تحقق ناجح.
+// من غير المتغيّر: مفيش تشفير (زي الأول). لو السر مشفّر والمتغيّر اتشال = خطأ صريح مش تعطيل صامت للحماية.
+const b64 = (u8) => btoa(String.fromCharCode(...u8)), unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+async function sealKey(k) { return crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', new TextEncoder().encode('totp-seal:' + k)), 'AES-GCM', false, ['encrypt', 'decrypt']); }
+export const isSealed = (v) => typeof v === 'string' && v.startsWith('enc1:');
+export async function sealSecret(env, plain) {
+  if (!env?.TOTP_ENC_KEY || !plain || isSealed(plain)) return plain;
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await sealKey(env.TOTP_ENC_KEY), new TextEncoder().encode(plain)));
+  return `enc1:${b64(iv)}:${b64(ct)}`;
+}
+export async function openSecret(env, stored) {
+  if (!isSealed(stored)) return stored;
+  if (!env?.TOTP_ENC_KEY) throw new Error('totp_key_missing');
+  const [, iv, ct] = stored.split(':');
+  return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(iv) }, await sealKey(env.TOTP_ENC_KEY), unb64(ct)));
+}
+

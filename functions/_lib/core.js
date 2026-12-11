@@ -45,7 +45,7 @@ export async function verifyIdToken(idToken, projectId) {
     const now = Math.floor(Date.now() / 1000);
     if (!ok || payload.exp <= now || payload.iat > now + 300 || payload.aud !== projectId
       || payload.iss !== `https://securetoken.google.com/${projectId}` || !payload.sub) throw 0;
-    return { uid: payload.sub, email: payload.email || '', phone_number: payload.phone_number || '' };
+    return { uid: payload.sub, email: payload.email || '', phone_number: payload.phone_number || '', authTime: Number(payload.auth_time) || 0 }; // auth_time: وقت آخر تسجيل دخول فعلي (ثواني)
   } catch (e) {
     if (e instanceof HttpError) throw e;
     throw new HttpError(401, 'invalid_token');
