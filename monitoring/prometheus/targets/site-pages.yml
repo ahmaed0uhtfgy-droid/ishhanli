@@ -1,0 +1,3 @@
+# صفحات عامة (لازم ترد 2xx)
+- targets: ['https://ishhanli.pages.dev/']
+  labels: { service: web, scope: app }

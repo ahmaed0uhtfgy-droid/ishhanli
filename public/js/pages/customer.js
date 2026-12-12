@@ -1,4 +1,4 @@
-import { api, poll, etagApi } from '../api.js';
+import { api, etagApi } from '../api.js';
 import { gpoll } from '../sync.js';
 import { state } from '../state.js';
 import { t } from '../i18n.js';

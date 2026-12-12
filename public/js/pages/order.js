@@ -1,7 +1,27 @@
 import { api, poll } from '../api.js';
 import { state } from '../state.js';
-import { t } from '../i18n.js';
-import { $, $$, html, raw, render, toast, errMsg, busy, spinner, skeleton, stamp, orderNo, fmtMoney, fmtNum, fmtDate, label, ratingText, trustBadge, confirmDialog, promptDialog, openModal, starsInput, printNode } from '../ui.js';
+import { t, registerRows } from '../i18n.js';
+
+registerRows([
+  ['admin.asg.title', 'موافقة السواق على الطلب بالنيابة عنه', 'Approve the order on the driver’s behalf'],
+  ['admin.asg.hint', 'لو السواق اتفق معاك بره التطبيق: اختاره وهيتسجّل إنه وافق على الطلب (نفس فحوصات القبول العادي).', 'If a driver agreed outside the app: pick him and the order is recorded as accepted by him (same checks as a normal accept).'],
+  ['admin.asg.btn', 'موافقة السواق على الطلب', 'Driver approves the order'],
+  ['admin.asg.pick', 'السواق', 'Driver'],
+  ['admin.asg.none', 'مفيش سواقين مفعّلين.', 'No active drivers.'],
+  ['err.bad_driver', 'السواق ده مش مفعّل أو مش موجود.', 'That driver is not active or does not exist.'],
+  ['admin.adv.title', 'تحديث حالة الشحنة بالنيابة عن السواق', 'Update shipment status on the driver’s behalf'],
+  ['admin.adv.hint', 'استخدمها لو السواق مش قادر يسجّل الحالة بنفسه. بتتسجّل باسمك وبسبب مكتوب، ومش بتحرّر فلوس تلقائي.', 'Use when the driver cannot record the status. Logged under your name with a reason; it never releases money automatically.'],
+  ['admin.adv.note', 'السبب (5 حروف على الأقل)', 'Reason (at least 5 characters)'],
+  ['admin.adv.pickup', 'استلام الشحنة', 'Shipment picked up'],
+  ['admin.adv.deliver', 'تسليم الشحنة', 'Shipment delivered'],
+  ['admin.adv.noteReq', 'اكتب سبب التحديث الأول (5 حروف على الأقل).', 'Write the reason first (at least 5 characters).'],
+  ['admin.adv.confirmPickup', 'تأكيد: تسجيل إن السواق استلم الشحنة؟', 'Confirm: record that the driver picked up the shipment?'],
+  ['admin.adv.confirmDeliver', 'تأكيد: تسجيل إن السواق سلّم الشحنة؟ الفلوس مش هتتحرر تلقائي.', 'Confirm: record that the driver delivered the shipment? Money will not be released automatically.'],
+  ['err.admin_use_driver', 'الطلب ده (دفع مباشر/تحصيل عند الاستلام) لازم السواق نفسه يأكد التسليم.', 'This order (direct pay / cash on delivery) must be confirmed by the driver himself.'],
+  ['track.live', 'تتبّع الشحنة مباشر', 'Track shipment live'],
+  ['track.liveHint', 'بتشوف مكان السواق على الخريطة وبيتحدّث تلقائي (مجاناً).', 'See the driver on the map, updated automatically (free).'],
+]);
+import { $, html, raw, render, toast, errMsg, busy, skeleton, stamp, orderNo, fmtMoney, fmtNum, fmtDate, label, ratingText, trustBadge, confirmDialog, promptDialog, openModal, starsInput, printNode } from '../ui.js';
 import { getPos, cachedPos } from '../geo.js';
 import { createMap, pinIcon, drawRoute, gmapsLink, distKm } from '../map.js';
 import { vehicleSvg } from '../vehicles.js';
@@ -212,8 +232,9 @@ export function renderOrder(el, id) {
     if (role === 'admin') {
       if (s === 'payment_review') return html`<div class="action"><h3>${t('admin.reviewPayment')}</h3><p>${t('order.payAmount')}: <b>${fmtMoney(dueOf(o))}</b>${o.discount ? html` <span class="muted small">(${t('coupon.applied')} ${fmtMoney(o.discount)})</span>` : ''} — ${t('order.payRef')}: <b>${o.paymentRef || '—'}</b></p>
         <div class="row"><button class="btn ok" data-act="admPay" data-a="confirm">${t('admin.confirmPay')}</button><button class="btn danger" data-act="admPay" data-a="reject">${t('admin.rejectPay')}</button></div></div>`;
-      if (['open', 'accepted', 'awaiting_payment'].includes(s) && o.escrowStatus !== 'held') return html`<div class="action"><h3>${t('admin.overridePrice')}</h3><div class="row"><input type="number" id="newPrice" min="1" value="${o.price}" style="max-width:160px"><input id="priceNote" class="grow" placeholder="${t('admin.priceNote')}"><button class="btn primary" data-act="admPrice">${t('common.save')}</button></div></div>`;
+      if (['open', 'accepted', 'awaiting_payment'].includes(s) && o.escrowStatus !== 'held') return html`${s === 'open' && o.instant !== false ? html`<div class="action"><h3>${t('admin.asg.title')}</h3><p class="hint">${t('admin.asg.hint')}</p><div class="row"><button class="btn ok" data-act="admAsg">${t('admin.asg.btn')}</button></div></div>` : ''}<div class="action"><h3>${t('admin.overridePrice')}</h3><div class="row"><input type="number" id="newPrice" min="1" value="${o.price}" style="max-width:160px"><input id="priceNote" class="grow" placeholder="${t('admin.priceNote')}"><button class="btn primary" data-act="admPrice">${t('common.save')}</button></div></div>`;
       if (s === 'delivered' && o.escrowStatus === 'held') return html`<div class="action"><h3>${t('admin.release.title')}</h3><p class="hint">${t('admin.release.hint')}</p>${o.guard === 'high' ? html`<p class="small"><b>${t('admin.release.guard')}</b></p>` : ''}${o.deliveredWithoutCode ? html`<p class="small"><b>${t('admin.release.noCode')}</b></p>` : ''}<div class="row"><input id="relNote" class="grow" maxlength="300" placeholder="${t('admin.release.note')}"><button class="btn ok" data-act="admRelease">${t('admin.release.btn')}</button></div></div>`;
+      if (o.driverId && ['paid', 'heading_pickup', 'picked_up', 'in_transit'].includes(s)) return html`<div class="action"><h3>${t('admin.adv.title')}</h3><p class="hint">${t('admin.adv.hint')}</p><div class="row"><input id="advNote" class="grow" placeholder="${t('admin.adv.note')}" maxlength="300">${['paid', 'heading_pickup'].includes(s) ? html`<button class="btn ok" data-act="admAdv" data-to="picked_up">${t('admin.adv.pickup')}</button>` : html`<button class="btn ok" data-act="admAdv" data-to="delivered">${t('admin.adv.deliver')}</button>`}</div></div>`;
       if (s === 'disputed') return html`<div class="action bad">${t('order.disputed')} — <a href="#/admin/disputes">${t('admin.tab.disputes')}</a></div>`;
     }
     if (s === 'disputed') return html`<div class="action bad"><p>${t('order.disputed')}</p></div>`;
@@ -323,7 +344,7 @@ export function renderOrder(el, id) {
   function shareHtml(o) {
     if (role !== 'customer' || o.customerId !== uid || !['accepted', 'paid', 'heading_pickup', 'picked_up', 'in_transit', 'delivered'].includes(o.status)) return '';
     return html`<div class="card stack"><div><b>${t('track.title')}</b><p class="muted small" style="margin:.2rem 0 0">${t('track.hint')}</p></div>
-      <div class="row"><button class="btn ghost sm" type="button" data-act="shareTrack">${t('track.share')}</button><button class="btn ghost sm" type="button" data-act="unshareTrack">${t('track.stop')}</button></div></div>`;
+      <div class="row">${['paid', 'heading_pickup', 'picked_up', 'in_transit'].includes(o.status) ? html`<button class="btn primary sm" type="button" data-act="trackLive" title="${t('track.liveHint')}">${t('track.live')}</button>` : ''}<button class="btn ghost sm" type="button" data-act="shareTrack">${t('track.share')}</button><button class="btn ghost sm" type="button" data-act="unshareTrack">${t('track.stop')}</button></div></div>`;
   }
   // ---------- «فين فلوسي؟»: 3 مراحل واضحة للعميل (دفع ← حجز ← تحويل/استرجاع) ----------
   function moneyHtml(o) {
@@ -518,6 +539,7 @@ export function renderOrder(el, id) {
       const data = { title: t('brand'), text: t('order.shareText'), url: location.origin };
       if (navigator.share) await navigator.share(data).catch(() => {}); else { await navigator.clipboard?.writeText(`${data.text} ${data.url}`); toast(t('order.copied')); }
     },
+    trackLive() { const m = $('#map', el); if (!m) return; m.scrollIntoView({ behavior: 'smooth', block: 'center' }); poller?.now(); }, // الخريطة بتعرض موقع السواق ليف من orders/get (من غير ما نعمل رابط مشاركة عام)
     async shareTrack() {
       const r = await api('orders/share', { orderId: id }); const url = `${location.origin}/#/track/${r.token}`;
       if (navigator.share) await navigator.share({ title: t('brand'), text: t('track.shareText'), url }).catch(() => {});
@@ -538,6 +560,25 @@ export function renderOrder(el, id) {
       if (note.length < 5) { toast(t('admin.release.noteReq')); return; }
       if (!(await confirmDialog(t('admin.release.confirm', { amount: fmtMoney(order.price) }), { danger: true }))) return;
       await call('admin/release', { note }, 'common.done');
+    },
+    async admAsg() { // موافقة السواق على الطلب بالنيابة عنه: الأدمن يختار السواق ويكتب السبب
+      let drivers = []; try { drivers = (await api('admin/users', { kind: 'driver', status: 'active', q: '' })).users || []; } catch (e) { toast(errMsg(e), true); return; }
+      if (!drivers.length) { toast(t('admin.asg.none'), true); return; }
+      const { el: m, close } = openModal(html`<div class="alert-order"><h3>${t('admin.asg.title')}</h3><div class="stack">
+        <label class="f">${t('admin.asg.pick')}<select id="asgDrv">${drivers.map((d) => html`<option value="${d.uid}">${d.name} · ${d.phone || ''}</option>`)}</select></label>
+        <label class="f">${t('admin.adv.note')}<input id="asgNote" maxlength="300"></label>
+        <div class="row"><button class="btn ghost" data-x="no">${t('common.cancel')}</button><button class="btn primary grow" data-x="ok">${t('admin.asg.btn')}</button></div></div></div>`);
+      m.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-x]'); if (!b) return;
+        if (b.dataset.x === 'no') { close(); return; }
+        const note = $('#asgNote', m).value.trim(); if (note.length < 5) { toast(t('admin.adv.noteReq'), true); return; }
+        busy(b, async () => { try { await call('admin/order-assign', { driverId: $('#asgDrv', m).value, note }, 'common.done'); close(); } catch (er) { toast(errMsg(er), true); } });
+      });
+    },
+    async admAdv(b) {
+      const note = $('#advNote', left).value.trim(); if (note.length < 5) { toast(t('admin.adv.noteReq'), true); return; }
+      if (!(await confirmDialog(t(b.dataset.to === 'picked_up' ? 'admin.adv.confirmPickup' : 'admin.adv.confirmDeliver'), { ok: t('common.confirm') }))) return;
+      await call('admin/order-advance', { to: b.dataset.to, note }, 'common.done');
     },
     async admPrice() { await call('admin/order-price', { price: $('#newPrice', left).value, note: $('#priceNote', left).value }, 'common.done'); },
   };

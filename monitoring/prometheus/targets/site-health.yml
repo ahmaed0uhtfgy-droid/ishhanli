@@ -1,0 +1,3 @@
+# endpoint الصحة (بيتأكد إن Firestore شغّال: الرد لازم فيه "ok":true). غيّر الدومين لو عندك دومين خاص.
+- targets: ['https://ishhanli.pages.dev/api/health']
+  labels: { service: api, scope: app }

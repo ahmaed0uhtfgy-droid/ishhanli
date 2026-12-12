@@ -101,6 +101,9 @@ const MSG = {
   new_order: { ar: ['طلب نقل جديد', 'من {from} إلى {to} — {price} ج'], en: ['New delivery request', '{from} → {to} — EGP {price}'] },
   offer: { ar: ['عرض سعر جديد', 'سواق قدّم عرض {price} ج على طلبك {no}'], en: ['New price offer', 'A driver offered EGP {price} on order {no}'] },
   offer_accepted: { ar: ['تم قبول عرضك', 'العميل قبل عرضك ({price} ج) على الطلب {no} — استنى تأكيد الدفع'], en: ['Your offer was accepted', 'The customer accepted your EGP {price} offer on {no} — wait for payment confirmation'] },
+  push_test: { ar: ['إشعار تجريبي', 'لو شايف الرسالة دي يبقى إشعارات جهازك شغالة'], en: ['Test notification', 'If you can read this, notifications work on your device'] },
+  admin_advanced: { ar: ['الإدارة حدّثت حالة الطلب', 'الإدارة سجّلت تحديث حالة للطلب {no}'], en: ['Admin updated the order', 'Admin recorded a status update for order {no}'] },
+  order_taken: { ar: ['الطلب اتاخد', 'الطلب {no} اتقبل من سواق تاني ومبقاش متاح'], en: ['Order taken', 'Order {no} was accepted by another driver and is no longer available'] },
   offer_rejected: { ar: ['تم اختيار سواق آخر', 'الطلب {no} اتاخد من سواق تاني'], en: ['Another driver was chosen', 'Order {no} went to another driver'] },
   accepted: { ar: ['سواق قبل طلبك', 'السواق {driver} قبل الطلب {no} — ادفع لتأكيد الحجز'], en: ['A driver accepted your order', 'Driver {driver} accepted {no} — pay to confirm the booking'] },
   handler_assigned: { ar: ['تم تحديد سواق الشحنة', 'السواق {name} (لوحة {plate}) هيستلم الطلب {no}'], en: ['Your shipment driver is set', 'Driver {name} (plate {plate}) will pick up {no}'] },
@@ -134,21 +137,23 @@ export async function notify(env, uids, type, vars = {}, { url = '/', tag } = {}
   try {
     if (!uids?.length || !MSG[type]) return 0;
     const ids = [...new Set(uids)].slice(0, 12);
-    // صندوق الإشعارات جوّه الموقع (الجرس): بيتسجّل حتى لو إشعارات الجهاز مقفولة أو مش مدعومة
-    try { const at = Date.now(); await F.run(env, ids.map((uid) => F.create(`inbox/${crypto.randomUUID()}`, { uid, type, vars: JSON.stringify(vars), url, at, read: false }))); } catch (e) { console.error('inbox_failed', e?.message || e); }
-    if (!pushEnabled(env)) return 0;
+    // صندوق الإشعارات جوّه الموقع (الجرس): بيتسجّل حتى لو إشعارات الجهاز مقفولة أو مش مدعومة. بيتكتب بالتوازي مع الإرسال (مش قبله) عشان الإشعار يوصل أسرع
+    const at = Date.now(), inboxP = F.run(env, ids.map((uid) => F.create(`inbox/${crypto.randomUUID()}`, { uid, type, vars: JSON.stringify(vars), url, at, read: false }))).catch((e) => { console.error('inbox_failed', e?.message || e); });
+    if (!pushEnabled(env)) { await inboxP; return 0; }
     // حد أقصى 30 جهاز في الإرسال الواحد (الخطة المجانية = 50 subrequest للطلب الكامل)
+    const bearerP = accessToken(env); bearerP.catch(() => {}); // التوكن بيتجهّز أثناء قراءة الأجهزة
     const toks = (await F.query(env, 'push_tokens', { inn: { uid: ids } })).slice(0, 30);
     const users = await F.getMany(env, 'users', toks.map((t) => t.uid), ['lang']);
     const rows = toks.map((t, i) => ({ id: t._id, token: t.token, lang: users[i]?.lang })).filter((_, i) => users[i]);
-    if (!rows.length) return 0;
-    const bearer = await accessToken(env);
+    if (!rows.length) { await inboxP; return 0; }
+    const bearer = await bearerP;
     const dead = []; let sent = 0;
     await Promise.all(rows.map(async (r) => {
       const m = MSG[type][r.lang === 'en' ? 'en' : 'ar'];
       const res = await sendOne(env, bearer, r.token, { title: fill(m[0], vars), body: fill(m[1], vars), url, tag: tag || type, type });
       if (res === 'ok') sent++; else if (res === 'gone') dead.push(r.id);
     }));
+    await inboxP;
     if (dead.length) await F.run(env, dead.map((id) => F.del(`push_tokens/${id}`)));
     return sent;
   } catch (e) { console.error('push_failed', e?.message || e); return 0; }
@@ -158,7 +163,7 @@ export async function adminIds(env) {
   return (await F.query(env, 'users', { eq: { role: 'admin', status: 'active' }, limit: 20 })).map((r) => r.uid);
 }
 
-const PRESENCE_TTL_MS = 12 * 3600e3;
+const PRESENCE_TTL_MS = 12 * 3600e3, LOC_FRESH_MS = 30 * 60e3;
 const short = (s, n = 28) => { s = String(s || '').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s || '—'; };
 
 const BONUS_KM = { new: 0, trusted: 2, pro: 4, elite: 6 }; // أولوية الإشعار: مستوى الثقة بيقرّب السواق "افتراضياً" بالكيلومترات
@@ -176,19 +181,53 @@ export async function notifyOpenNearby(env, uid, me, vehicleType, settings) {
     return n > 0 ? await notify(env, [uid], 'open_orders_nearby', { n }, { url: '/#/driver', tag: 'open-nearby' }) : 0;
   } catch (e) { console.error('open_nearby_failed', e?.message || e); return 0; }
 }
+/** السواقين اللي الطلب بيتقترح عليهم (متاحين + عربيتهم تناسب + في النطاق)، الأقرب الأول. بيستخدمه الإرسال وإشعار "الطلب اتاخد" */
+async function rankDrivers(env, o, settings, exclude = []) {
+  const pres = (await F.query(env, 'driver_presence', { eq: { online: true }, limit: 300 })).filter((p) => p.seen_at > Date.now() - PRESENCE_TTL_MS); // "متاح" بيتنسي بعد 12 ساعة
+  const us = await F.getMany(env, 'users', pres.map((p) => p.uid));
+  const locFresh = (p) => Date.now() - (p.loc_at ?? p.seen_at ?? 0) < LOC_FRESH_MS; // موقع أقدم من 30 دقيقة = مجهول: السواق ممكن اتحرك والتطبيق مقفول، فنبعتله بدل ما نستبعده بموقع قديم
+  const rows = pres.map((p, i) => ({ ...us[i], uid: p.uid, lat: locFresh(p) ? p.lat : null, lng: locFresh(p) ? p.lng : null })).filter((r, i) => us[i] && r.status === 'active' && r.role === 'driver' && !exclude.includes(r.uid));
+  return rows
+    .filter((r) => canServe(r.vehicle_type, o))
+    .map((r) => { const km = r.lat == null ? Infinity : haversineM({ lat: r.lat, lng: r.lng }, o.pickup) / 1000; return { uid: r.uid, km, score: km - BONUS_KM[trustOf(r, settings).level] }; })
+    .filter((r) => r.km === Infinity || r.km <= settings.dispatchRadiusKm)
+    .sort((a, b) => (a.score === b.score ? 0 : a.score < b.score ? -1 : 1)).slice(0, settings.dispatchMaxDrivers);
+}
 export async function dispatchNewOrder(env, o, settings, exclude = []) { // exclude: سواقين مايتبلّغوش (مثلاً اللي لسه معتذر عن الطلب)
   try {
     if (!pushEnabled(env)) return 0;
-    const pres = (await F.query(env, 'driver_presence', { eq: { online: true }, limit: 300 })).filter((p) => p.seen_at > Date.now() - PRESENCE_TTL_MS); // "متاح" بيتنسي بعد 12 ساعة
-    const us = await F.getMany(env, 'users', pres.map((p) => p.uid));
-    const rows = pres.map((p, i) => ({ ...us[i], uid: p.uid, lat: p.lat, lng: p.lng })).filter((r, i) => us[i] && r.status === 'active' && r.role === 'driver' && !exclude.includes(r.uid));
-    const ranked = rows
-      .filter((r) => canServe(r.vehicle_type, o))
-      .map((r) => { const km = r.lat == null ? Infinity : haversineM({ lat: r.lat, lng: r.lng }, o.pickup) / 1000; return { uid: r.uid, km, score: km - BONUS_KM[trustOf(r, settings).level] }; })
-      .filter((r) => r.km === Infinity || r.km <= settings.dispatchRadiusKm)
-      .sort((a, b) => (a.score === b.score ? 0 : a.score < b.score ? -1 : 1)).slice(0, settings.dispatchMaxDrivers);
+    const ranked = await rankDrivers(env, o, settings, exclude);
     const trip = o.service === 'passengers';
     return await notify(env, ranked.map((r) => r.uid), trip ? 'new_trip' : 'new_order',
       { from: short(o.pickup.address), to: short(o.dropoff.address), price: o.price, n: o.passengers }, { url: `/#/order/${o.id}`, tag: 'order-' + o.id });
   } catch (e) { console.error('dispatch_failed', e?.message || e); return 0; }
+}
+/** سواق أخد الطلب: باقي السواقين المقترح عليهم الطلب يتبلّغوا إنه اتاخد (بنفس tag إشعار الطلب الجديد فبيستبدله على الجهاز) */
+/** إشعار تجريبي لأجهزة المستخدم نفسه: بيرجّع سبب الفشل خطوة بخطوة (مفيش توكن / حساب الخدمة / رد FCM) بدل ما يتبلع في اللوج */
+export async function testPush(env, uid) {
+  if (!pushEnabled(env)) return { ok: false, step: 'server_disabled' };
+  const toks = (await F.query(env, 'push_tokens', { eq: { uid }, limit: 10 })).slice(0, 5);
+  if (!toks.length) return { ok: false, step: 'no_token' };
+  let bearer; try { bearer = await accessToken(env); } catch (e) { return { ok: false, step: 'service_account', detail: String(e?.message || e).slice(0, 160) }; }
+  const project = serviceAccount(env).project_id || env.FIREBASE_PROJECT_ID, m = MSG.push_test.ar, out = [], dead = [];
+  await Promise.all(toks.map(async (t) => {
+    try {
+      const r = await fetch(`https://fcm.googleapis.com/v1/projects/${project}/messages:send`, { method: 'POST', headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: { token: t.token, data: { title: m[0], body: m[1], url: '/', tag: 'push-test', type: 'push_test' }, android: { priority: 'high' }, webpush: { headers: { Urgency: 'high', TTL: '300' } } } }) });
+      if (r.ok) { out.push({ ok: true }); return; }
+      const txt = await r.text().catch(() => ''), gone = r.status === 404 || /UNREGISTERED|NOT_FOUND/.test(txt) || (r.status === 400 && /registration token/i.test(txt));
+      if (gone) dead.push(t._id);
+      out.push({ ok: false, status: r.status, gone, detail: txt.replace(/\s+/g, ' ').slice(0, 200) });
+    } catch (e) { out.push({ ok: false, status: 0, detail: String(e?.message || e).slice(0, 120) }); }
+  }));
+  if (dead.length) await F.run(env, dead.map((id) => F.del(`push_tokens/${id}`)));
+  const sent = out.filter((x) => x.ok).length;
+  return { ok: sent > 0, step: sent > 0 ? 'sent' : out.some((x) => x.gone) ? 'token_gone' : 'fcm_error', tokens: toks.length, sent, ...(sent ? {} : { detail: out[0]?.detail, status: out[0]?.status }) };
+}
+export async function notifyOrderTaken(env, o, settings, exclude = []) {
+  try {
+    if (!pushEnabled(env) || !o.pickup) return 0;
+    const ranked = await rankDrivers(env, o, settings, exclude);
+    return await notify(env, ranked.map((r) => r.uid), 'order_taken', { no: orderNo(o.id) }, { url: '/#/driver', tag: 'order-' + o.id });
+  } catch (e) { console.error('order_taken_failed', e?.message || e); return 0; }
 }

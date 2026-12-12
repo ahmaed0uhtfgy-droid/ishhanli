@@ -1,4 +1,4 @@
-import { api, poll } from '../api.js';
+import { api } from '../api.js';
 import { gpoll } from '../sync.js';
 import { state } from '../state.js';
 import { t, getLang } from '../i18n.js';
@@ -817,7 +817,7 @@ function settings(body) {
         <label class="f">${t('admin.s.codGrace')}<input type="number" name="codGraceDays" min="0" max="30" step="1" inputmode="numeric" value="${S.codGraceDays ?? 3}" required></label></div>
       <label class="f">${t('admin.s.codScope')}<select name="codBlockScope"><option value="cod" ${S.codBlockScope !== 'all' ? 'selected' : ''}>${t('admin.s.codScope.cod')}</option><option value="all" ${S.codBlockScope === 'all' ? 'selected' : ''}>${t('admin.s.codScope.all')}</option></select></label></div>
     <div class="card stack"><h3>${t('admin.vp.title2')}</h3><p class="hint">${t('admin.vp.hint2')}</p>
-      ${['pickup', 'half_ton', 'jumbo', 'truck'].map((k) => { const cur = S.vehiclePricing?.[k] || {}, gz = S.sizes?.[S.vehicleGuide?.[k]?.size]; return html`<div class="stack" style="gap:.3rem;border-top:1px solid var(--rule);padding-top:.5rem"><b>${t('vehicle.' + k)}</b>
+      ${['pickup', 'half_ton', 'jumbo', 'truck'].map((k) => { const cur = S.vehiclePricing?.[k] || {}; return html`<div class="stack" style="gap:.3rem;border-top:1px solid var(--rule);padding-top:.5rem"><b>${t('vehicle.' + k)}</b>
         <div class="grid-2">${[['kmFee', cur.kmFee]].map(([f, v]) => html`<label class="f">${t('admin.vp.' + f)}<input type="number" name="vp.${k}.${f}" min="0" max="${f === 'perKm' || f === 'kmFee' ? 10000 : 1000000}" step="0.1" inputmode="decimal" value="${v ?? 0}" required></label>`)}</div></div>`; })}
       <label class="f">${t('admin.s.dcPerKm')}<input type="number" name="dcPerKm" min="0" max="10000" step="0.1" inputmode="decimal" value="${S.dcPerKm ?? 0}" required></label>
       <label class="row"><input type="checkbox" name="fineCreditToWallet" ${S.fineCreditToWallet === true ? 'checked' : ''}> <span>${t('admin.s.fineCreditToWallet')}</span></label></div>

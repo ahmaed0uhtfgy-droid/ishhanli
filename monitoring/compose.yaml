@@ -1,0 +1,197 @@
+# مراقبة اشحنلي — مجانية بالكامل (self-hosted). شغّلها على جهاز/VPS منفصل عن الموقع (الموقع نفسه على Cloudflare).
+#   cd monitoring && cp .env.example .env && (املا .env + secrets/) && docker compose up -d
+# الأمان: كل البورتات على 127.0.0.1 بس (مفيش حاجة متاحة للإنترنت). للوصول عن بعد استخدم نفق SSH أو VPN (README).
+name: ishhanli-mon
+
+x-hardened: &hardened
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }   # لوجات Docker نفسها مش بتكبر
+
+services:
+  prometheus:
+    <<: *hardened
+    image: prom/prometheus:v3.17.0
+    container_name: mon-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=5GB
+      - --web.listen-address=:9090
+      # مفيش --web.enable-lifecycle ولا --web.enable-admin-api: مفيش API تعديل/مسح من الشبكة
+    ports: ["127.0.0.1:9090:9090"]
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+      - ./prometheus/targets:/etc/prometheus/targets:ro
+      - prom-data:/prometheus
+    networks: [internal, edge]
+    mem_limit: 1g
+    read_only: true
+    user: "65534:65534"
+
+  alertmanager:
+    <<: *hardened
+    image: prom/alertmanager:v0.35.1
+    container_name: mon-alertmanager
+    env_file: .env
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        sed -e "s|__SMTP_HOST__|$${SMTP_HOST}|g" -e "s|__SMTP_PORT__|$${SMTP_PORT}|g"
+        -e "s|__SMTP_USER__|$${SMTP_USER}|g" -e "s|__ALERT_FROM__|$${ALERT_FROM}|g" -e "s|__ALERT_TO__|$${ALERT_TO}|g"
+        /etc/alertmanager/alertmanager.yml.tmpl > /tmp/alertmanager.yml &&
+        exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager
+        --web.listen-address=:9093 --cluster.listen-address=
+    ports: ["127.0.0.1:9093:9093"]
+    volumes:
+      - ./alertmanager/alertmanager.yml.tmpl:/etc/alertmanager/alertmanager.yml.tmpl:ro
+      - ./alertmanager/templates:/etc/alertmanager/templates:ro
+      - am-data:/alertmanager
+    secrets: [smtp_password]
+    networks: [internal, edge]      # edge: محتاج يطلع على SMTP
+    mem_limit: 128m
+    read_only: true
+    tmpfs: ["/tmp"]
+    user: "65534:65534"
+
+  grafana:
+    <<: *hardened
+    image: grafana/grafana:13.4.0
+    container_name: mon-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_ALLOW_ORG_CREATE: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_AUTH_BASIC_ENABLED: "true"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_SECURITY_COOKIE_SAMESITE: strict
+      GF_SECURITY_ALLOW_EMBEDDING: "false"
+      GF_SECURITY_COOKIE_SECURE: ${GRAFANA_COOKIE_SECURE:-false}   # true لو وراه HTTPS
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3000}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_UNIFIED_ALERTING_ENABLED: "false"    # التنبيهات من Prometheus → Alertmanager (مش من Grafana)
+      GF_ALERTING_ENABLED: "false"
+      GF_PLUGINS_PLUGIN_ADMIN_ENABLED: "false"
+      GF_DASHBOARDS_MIN_REFRESH_INTERVAL: 15s
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    secrets: [grafana_admin_password]
+    networks: [internal, edge]
+    mem_limit: 512m
+    depends_on: [prometheus, loki]
+
+  loki:
+    <<: *hardened
+    image: grafana/loki:3.7.11
+    container_name: mon-loki
+    command: ["-config.file=/etc/loki/loki-config.yml"]
+    volumes:
+      - ./loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - loki-data:/loki
+    networks: [internal]            # مفيش بورت منشور ومفيش خروج للإنترنت
+    mem_limit: 512m
+    read_only: true
+    tmpfs: ["/tmp"]
+
+  alloy:
+    <<: *hardened
+    image: grafana/alloy:v1.22.1
+    container_name: mon-alloy
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - app-logs:/logs:ro
+      - alloy-data:/var/lib/alloy/data
+    networks: [internal]
+    mem_limit: 256m
+    depends_on: [loki]
+
+  ishhanli-exporter:
+    <<: *hardened
+    build: ./exporter
+    image: ishhanli-exporter:local
+    container_name: mon-exporter
+    environment:
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-ishhanli}
+      FIREBASE_SERVICE_ACCOUNT_FILE: /run/secrets/firebase_sa
+      FIRESTORE_READ_QUOTA: ${FIRESTORE_READ_QUOTA:-50000}
+      FIRESTORE_WRITE_QUOTA: ${FIRESTORE_WRITE_QUOTA:-20000}
+      REFRESH_SECONDS: ${REFRESH_SECONDS:-300}
+    volumes: [app-logs:/logs]
+    secrets: [firebase_sa]
+    networks: [internal, edge]      # edge: محتاج يوصل Firestore
+    mem_limit: 128m
+    read_only: true
+    tmpfs: ["/tmp"]
+
+  blackbox:
+    <<: *hardened
+    image: prom/blackbox-exporter:v0.30.0
+    container_name: mon-blackbox
+    command: ["--config.file=/etc/blackbox/blackbox.yml"]
+    volumes: ["./blackbox/blackbox.yml:/etc/blackbox/blackbox.yml:ro"]
+    networks: [internal, edge]      # edge: بيفحص الموقع من بره
+    mem_limit: 64m
+    read_only: true
+    user: "65534:65534"
+
+  node-exporter:
+    <<: *hardened
+    image: prom/node-exporter:v1.13.1
+    container_name: mon-node
+    command:
+      - --path.rootfs=/host
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)
+    pid: host
+    volumes: ["/:/host:ro,rslave"]
+    networks: [internal]
+    mem_limit: 64m
+    read_only: true
+
+  cadvisor:
+    <<: *hardened
+    image: ghcr.io/google/cadvisor:v0.61.1
+    container_name: mon-cadvisor
+    command: [--docker_only=true, --housekeeping_interval=15s, --store_container_labels=false, "--whitelisted_container_labels=com.docker.compose.service"]
+    devices: ["/dev/kmsg:/dev/kmsg"]
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro            # فيه docker.sock (قراءة فقط) عشان أسماء الحاويات — راجع README قسم الأمان
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    networks: [internal]
+    mem_limit: 256m
+    cap_add: [DAC_READ_SEARCH]
+    # cAdvisor محتاج يقرا ملفات النظام؛ لو ظهر خطأ صلاحيات على هوستك جرّب `privileged: true` (أقل أماناً) — README
+
+networks:
+  internal: { internal: true }      # شبكة مغلقة: مفيش خروج للإنترنت
+  edge: {}                          # للي محتاج يطلع (Firestore/SMTP/فحص الموقع) أو ينشر بورت على 127.0.0.1
+
+volumes:
+  prom-data:
+  am-data:
+  grafana-data:
+  loki-data:
+  alloy-data:
+  app-logs:
+
+secrets:
+  smtp_password: { file: ./secrets/smtp_password }
+  grafana_admin_password: { file: ./secrets/grafana_admin_password }
+  firebase_sa: { file: ./secrets/firebase-viewer.json }

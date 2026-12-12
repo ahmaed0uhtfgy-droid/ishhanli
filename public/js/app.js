@@ -2,7 +2,7 @@ import { auth, onAuthStateChanged, signOut } from './firebase.js';
 import { api, twofa } from './api.js';
 import { clearImgCache } from './storage.js';
 import { firebaseConfig } from './config.js';
-import { pushSupport, enablePush, unregisterPush } from './push.js';
+import { pushSupport, enablePush, unregisterPush, pushTest, lastPushError } from './push.js';
 import { shouldShowPushBar } from './push-prompt.js';
 import { state } from './state.js';
 import { t, applyI18n, setLang, getLang, initLang } from './i18n.js';
@@ -140,7 +140,7 @@ function renderTopbar() {
   const bellPanel = !inbox.open ? '' : html`<div class="pop notif-pop" role="dialog" aria-label="${t('notif.title')}">
       <div class="pop-head"><b>${t('notif.title')}</b>${inbox.unread ? html`<button class="link-btn" id="markAll" type="button">${t('notif.markAll')}</button>` : ''}</div>
       <div class="pop-body">${inbox.items.length ? inbox.items.map((n) => html`<button type="button" class="notif-item ${n.read ? '' : 'unread'}" data-id="${n.id}" data-url="${n.url}"><span class="dot" aria-hidden="true"></span><span class="nt"><b>${n.title}</b><span>${n.body}</span><time>${ago(n.at)}</time></span></button>`) : html`<p class="pop-empty">${t('notif.empty')}</p>`}</div>
-      ${canPush ? html`<div class="pop-foot"><button class="btn sm primary block" id="pushOn" type="button">${t('notif.enablePush')}</button></div>` : ''}
+      ${canPush ? html`<div class="pop-foot"><button class="btn sm primary block" id="pushOn" type="button">${t('notif.enablePush')}</button></div>` : p && pushSupport() === 'granted' ? html`<div class="pop-foot"><button class="btn sm ghost block" id="pushTest" type="button">${t('push.test')}</button></div>` : ''}
     </div>`;
   const push = pushSupport(), chevL = raw('<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>');
   const seg = (attr, cur, opts) => html`<span class="segp" role="group">${opts.map(([v, label]) => html`<button type="button" class="${v === cur ? 'on' : ''}" ${attr}="${v}" aria-pressed="${v === cur}">${label}</button>`)}</span>`;
@@ -196,8 +196,9 @@ topbar.addEventListener('click', async (e) => {
   if (e.target.closest('#pushOn')) {
     const r = await enablePush({ ask: true }).catch(() => 'error');
     const key = { granted: 'push.enabled', denied: 'push.denied', unsupported: 'push.unsupported', not_configured: 'push.notConfigured' }[r] || 'push.error';
-    toast(t(key), r !== 'granted'); renderTopbar();
+    toast(t(key) + (r === 'error' && lastPushError ? ` (${lastPushError})` : ''), r !== 'granted'); renderTopbar();
   }
+  if (e.target.closest('#pushTest')) { const b = e.target.closest('#pushTest'); b.disabled = true; await enablePush({ ask: false }).catch(() => 'error'); const r = await pushTest(); b.disabled = false; toast(r.msg, !r.ok); }
   if (e.target.closest('[data-logout]')) await doLogout();
   if (e.target.closest('.menu-item[href]')) { inbox.menu = false; renderTopbar(); }
 });

@@ -1,0 +1,98 @@
+groups:
+  - name: ishhanli-app
+    rules:
+      - alert: SiteDown
+        expr: probe_success{job=~"site_probe|site_pages"} == 0
+        for: 3m
+        labels: { severity: critical, scope: app }
+        annotations:
+          summary: "الموقع واقع: {{ $labels.instance }}"
+          description: "الفحص من بره فشل 3 دقايق متتالية ({{ $labels.service }}). لو الصفحة شغّالة و/api/health فاشل يبقى Firestore أو مفتاح الخدمة فيه مشكلة."
+      - alert: SiteSlow
+        expr: probe_duration_seconds{job=~"site_probe|site_pages"} > 3
+        for: 10m
+        labels: { severity: warning, scope: app }
+        annotations:
+          summary: "الموقع بطيء: {{ $labels.instance }}"
+          description: "زمن الاستجابة أعلى من 3 ثواني لمدة 10 دقايق (القيمة الحالية {{ $value | printf \"%.1f\" }} ثانية)."
+      - alert: SiteCertExpiringSoon
+        expr: (probe_ssl_earliest_cert_expiry{job=~"site_probe|site_pages"} - time()) / 86400 < 14
+        for: 1h
+        labels: { severity: warning, scope: app }
+        annotations:
+          summary: "شهادة TLS قربت تخلص: {{ $labels.instance }}"
+          description: "باقي {{ $value | printf \"%.0f\" }} يوم."
+      - alert: SiteCertExpiryCritical
+        expr: (probe_ssl_earliest_cert_expiry{job=~"site_probe|site_pages"} - time()) / 86400 < 3
+        for: 10m
+        labels: { severity: critical, scope: app }
+        annotations:
+          summary: "شهادة TLS هتخلص خلال أقل من 3 أيام: {{ $labels.instance }}"
+          description: "باقي {{ $value | printf \"%.1f\" }} يوم."
+
+      # --- حصة Firestore المجانية (العدّاد من التطبيق = تقدير) ---
+      - alert: FirestoreReadsHigh
+        expr: ishhanli_firestore_reads_today / ishhanli_firestore_read_quota > 0.8
+        for: 5m
+        labels: { severity: warning, scope: app }
+        annotations:
+          summary: "قراءات Firestore فوق 80% من الحصة المجانية"
+          description: "{{ $value | humanizePercentage }} من حصة القراءات اليومية اتستهلكت (تقدير من عدّاد التطبيق). لو وصلت 100% Firestore بيرفض الطلبات لحد بداية اليوم الجاي."
+      - alert: FirestoreReadsCritical
+        expr: ishhanli_firestore_reads_today / ishhanli_firestore_read_quota > 0.95
+        for: 2m
+        labels: { severity: critical, scope: app }
+        annotations:
+          summary: "قراءات Firestore فوق 95% من الحصة المجانية"
+          description: "{{ $value | humanizePercentage }} — الموقع على وشك يقف لحد الصبح (UTC)."
+      - alert: FirestoreWritesHigh
+        expr: ishhanli_firestore_writes_today / ishhanli_firestore_write_quota > 0.8
+        for: 5m
+        labels: { severity: warning, scope: app }
+        annotations:
+          summary: "كتابات Firestore فوق 80% من الحصة المجانية"
+          description: "{{ $value | humanizePercentage }} من حصة الكتابات اليومية (تقدير)."
+      - alert: FirestoreWritesCritical
+        expr: ishhanli_firestore_writes_today / ishhanli_firestore_write_quota > 0.95
+        for: 2m
+        labels: { severity: critical, scope: app }
+        annotations:
+          summary: "كتابات Firestore فوق 95% من الحصة المجانية"
+          description: "{{ $value | humanizePercentage }}."
+
+      # --- أخطاء ورفض طلبات (العدّادات يومية بتتصفّر 00:00 UTC، فبنتجاهل النزول) ---
+      - alert: AppErrorsSpike
+        expr: (ishhanli_app_errors_today - ishhanli_app_errors_today offset 15m) > 10
+        for: 0m
+        labels: { severity: warning, scope: app }
+        annotations:
+          summary: "أخطاء التطبيق زادت {{ $value | printf \"%.0f\" }} في آخر 15 دقيقة"
+          description: "شوف تاب «المراقبة» في لوحة الأدمن أو لوحة Logs في Grafana (source=server/client)."
+      - alert: AppErrorsCritical
+        expr: (ishhanli_app_errors_today - ishhanli_app_errors_today offset 15m) > 50
+        for: 0m
+        labels: { severity: critical, scope: app }
+        annotations:
+          summary: "موجة أخطاء: {{ $value | printf \"%.0f\" }} خطأ في 15 دقيقة"
+          description: "غالباً عطل في السيرفر أو في Firestore."
+      - alert: RateLimitedSpike
+        expr: (ishhanli_denied_requests_today{code="429"} - ishhanli_denied_requests_today{code="429"} offset 15m) > 100
+        for: 0m
+        labels: { severity: warning, scope: app }
+        annotations:
+          summary: "طلبات كتير اترفضت بـ429 ({{ $value | printf \"%.0f\" }} في 15 دقيقة)"
+          description: "ممكن هجوم/سكربت بيضرب الـAPI. راجع لوجات Loki."
+      - alert: AuthDeniedSpike
+        expr: sum((ishhanli_denied_requests_today{code=~"401|403"} - ishhanli_denied_requests_today{code=~"401|403"} offset 15m)) > 100
+        for: 0m
+        labels: { severity: warning, scope: app }
+        annotations:
+          summary: "رفض صلاحيات 401/403 مرتفع ({{ $value | printf \"%.0f\" }} في 15 دقيقة)"
+          description: "محاولات دخول/وصول مرفوضة كتير. تأكد إنها مش محاولة اختراق."
+      - alert: AppExporterScrapeFailing
+        expr: ishhanli_exporter_scrape_success == 0
+        for: 10m
+        labels: { severity: warning, scope: app }
+        annotations:
+          summary: "الـexporter مش قادر يقرا عدّادات Firestore"
+          description: "تأكد من ملف secrets/firebase-viewer.json وإن حساب الخدمة عنده دور Cloud Datastore Viewer. الفحص من بره (SiteDown) هو اللي بيقولك لو الموقع نفسه واقع."

@@ -21,7 +21,6 @@ registerRows([
 
 const hhmm = (ms) => new Date(ms).toLocaleTimeString(getLang() === 'en' ? 'en-GB' : 'ar-EG', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Cairo' });
 const pct = (a, b) => (b > 0 ? Math.round((a / b) * 100) : 0);
-const stLabel = (s) => { const v = t('status.' + s); return v === 'status.' + s ? s : v; };
 
 export const chartSvg = (days, sel) => raw(chartSvgStr(days, sel, (k) => t('an.k.' + k), t('an.title')));
 const bar = (label, v, max, extra = '') => html`<div class="stack" style="gap:.15rem"><div class="row" style="gap:.5rem"><span class="grow">${label}</span><b class="num">${v}</b>${extra ? html`<span class="muted small">${extra}</span>` : ''}</div><div style="background:rgba(127,127,127,.18);border-radius:4px;height:8px"><div style="width:${max > 0 ? Math.max(2, Math.round((v / max) * 100)) : 0}%;height:8px;border-radius:4px;background:#f5b800"></div></div></div>`;

@@ -1,5 +1,5 @@
 import { vehicleSelect, wireVehicleSelect } from '../vpicker.js';
-import { api, poll, etagApi } from '../api.js';
+import { api, etagApi } from '../api.js';
 import { gpoll } from '../sync.js';
 import { state } from '../state.js';
 import { t, registerRows } from '../i18n.js';
@@ -7,12 +7,13 @@ import { $, html, render, toast, errMsg, busy, spinner, skeleton, waybill, stamp
 import { uploadImage } from '../storage.js';
 import { reauthenticate } from '../reauth.js';
 import { attachDocCheck } from '../docCheck.js';
-import { getPos, cachedPos } from '../geo.js';
+import { getPos, cachedPos, watchPos } from '../geo.js';
 import { chime, unlockAudio } from '../sound.js';
 import { pushSupport, enablePush } from '../push.js';
 import { dcBanner } from './driver-fees.js';
 
 registerRows([
+  ['alert.confirmTake', 'تأكيد: هتاخد الطلب ده؟ بعد التأكيد مش هيظهر لأي سواق تاني.', 'Confirm: take this order? Once confirmed no other driver can take it.'],
   ['reauth.prompt', 'للأمان: اكتب الباسورد بتاعك عشان تكمّل السحب', 'For your security, enter your password to continue the withdrawal'], ['reauth.wrong', 'الباسورد غلط. جرّب تاني.', 'Wrong password. Try again.'],
   ['err.recent_login_required', 'للأمان لازم تسجّل دخول من جديد قبل السحب: اخرج وادخل تاني وجرّب.', 'For your security, please sign in again before withdrawing: sign out, sign back in and retry.'],
 ]);
@@ -75,13 +76,44 @@ function presenceBar(box) {
     busy(b, async () => {
       const next = !online; unlockAudio();
       if (next) await enablePush({ ask: true }).catch(() => {}); // بيطلب إذن الإشعارات أول ما السواق يبقى متاح
-      await send(next); online = driverOnline = next; paint(); sync();
+      await send(next); online = driverOnline = next; paint(); sync(); next ? startRouteWatch() : stopRouteWatch();
     });
   });
   paint();
-  api('driver/presence', {}).then((r) => { online = driverOnline = r.online; paint(); sync(); }).catch(() => {});
+  api('driver/presence', {}).then((r) => { online = driverOnline = r.online; paint(); sync(); if (online) startRouteWatch(); }).catch(() => {});
   return () => clearInterval(timer);
 }
+
+// ---------- متابعة الطريق: السواق «متاح» وماشي => موقعه بيتحدّث، وأي طلب يدخل نطاقه (حتى لو مش على تاب «المتاح») يتعرض عليه ----------
+let routeStop = null;
+const distM = (a, b) => { const R = 6371000, r = (d) => (d * Math.PI) / 180, h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lng - a.lng) / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
+function startRouteWatch() {
+  if (routeStop) return;
+  let lastSent = null, lastSentAt = 0, fetching = false, prevIds = null, stopWatch = () => {}, timer = null;
+  const feed = etagApi('orders/list', () => { const loc = cachedPos(); return { scope: 'available', ...(loc ? { loc } : {}) }; });
+  const stop = () => { stopWatch(); clearInterval(timer); routeStop = null; };
+  const sendPresence = (loc) => { lastSent = loc; lastSentAt = Date.now(); return api('driver/presence', { online: true, ts: Date.now(), ...loc }).catch(() => {}); };
+  const check = async () => {
+    if (!state.profile || state.profile.role !== 'driver' || !driverOnline) return stop();
+    if (fetching || document.hidden || !cachedPos()) return;
+    fetching = true;
+    try {
+      const orders = (await feed()).orders || [], ids = new Set(orders.map((o) => o.id));
+      if (prevIds) { // أول قراءة = خط الأساس (الطلبات الموجودة أصلاً مش بتنبّه)؛ بعدها أي طلب دخل النطاق ينبّه
+        const fresh = orders.filter((o) => !prevIds.has(o.id) && canServe(state.profile.vehicleType, o));
+        if (fresh.length) newOrderAlert(fresh[0]);
+      }
+      prevIds = ids;
+    } catch { /* الشبكة وقعت: المحاولة الجاية */ } finally { fetching = false; }
+  };
+  // الموقع بيتبعت للسيرفر لما السواق يتحرك 400 متر (حدّ أدنى 45 ثانية بين رسالتين = توفير كتابات Firestore المجانية)؛ وهو واقف النبض العادي كل دقيقتين بيكفي
+  stopWatch = watchPos((loc) => {
+    if ((!lastSent || distM(lastSent, loc) > 400) && Date.now() - lastSentAt > 45000) { sendPresence(loc); check(); }
+  });
+  timer = setInterval(check, 10000);
+  routeStop = stop;
+}
+const stopRouteWatch = () => routeStop?.();
 
 // ---------- تنبيه طلب جديد (نافذة + صوت + عدّاد 30 ثانية) ----------
 let alertOpen = false;
@@ -102,7 +134,11 @@ function newOrderAlert(o) {
   }, 1000);
   el.addEventListener('click', (e) => {
     const b = e.target.closest('[data-a]'); if (!b) return;
-    if (b.dataset.a === 'accept') busy(b, async () => { await api('orders/accept', { orderId: o.id, loc: cachedPos() }); close(); done(); toast(t('order.acceptedToast')); location.hash = `#/order/${o.id}`; });
+    if (b.dataset.a === 'accept') busy(b, async () => {
+      if (!(await confirmDialog(t('alert.confirmTake'), { ok: t('order.accept') }))) return;
+      try { await api('orders/accept', { orderId: o.id, loc: cachedPos() }); } catch (e) { if (e?.code === 'order_not_open') { close(); done(); } throw e; } // اتاخد من سواق تاني: نقفل الإشعار (الزرار يروح)
+      close(); done(); toast(t('order.acceptedToast')); location.hash = `#/order/${o.id}`;
+    });
     else { close(); done(); } // تخطي، أو "فتح" (الرابط بيودّي لصفحة الطلب)
   });
 }
@@ -126,7 +162,7 @@ function available(body) {
     if (seen) {
       const fresh = orders.filter((o) => !seen.has(o.id));
       const fits = fresh.filter((o) => canServe(state.profile.vehicleType, o));
-      if (driverOnline && fits.length) newOrderAlert(fits[0]); // متاح + الطلب يناسب عربيته => تنبيه زي أوبر
+      if (driverOnline && fits.length) { /* التنبيه بتعمله متابعة الطريق (startRouteWatch) عشان مايتكررش */ }
       else fresh.forEach((o) => toast(`${t('driver.newOrder')} ${orderNo(o.id)} — ${fmtMoney(o.price)}`));
     }
     seen = new Set(orders.map((o) => o.id)); all = orders; paint();

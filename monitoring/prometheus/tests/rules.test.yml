@@ -1,0 +1,181 @@
+# promtool test rules prometheus/tests/rules.test.yml   (من مجلد monitoring)
+rule_files:
+  - ../rules/ishhanli.rules.yml
+  - ../rules/infra.rules.yml
+evaluation_interval: 1m
+
+tests:
+  # --- الموقع واقع 4 دقايق => SiteDown (بعد 3 دقايق) ---
+  - name: site-down
+    interval: 1m
+    input_series:
+      - series: 'probe_success{job="site_pages",instance="https://ishhanli.pages.dev/",service="web",scope="app"}'
+        values: '1 1 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: SiteDown
+        exp_alerts: []          # لسه ما عدّتش 3 دقايق
+      - eval_time: 6m
+        alertname: SiteDown
+        exp_alerts:
+          - exp_labels: { severity: critical, scope: app, job: site_pages, instance: "https://ishhanli.pages.dev/", service: web }
+            exp_annotations:
+              summary: "الموقع واقع: https://ishhanli.pages.dev/"
+              description: "الفحص من بره فشل 3 دقايق متتالية (web). لو الصفحة شغّالة و/api/health فاشل يبقى Firestore أو مفتاح الخدمة فيه مشكلة."
+
+  # --- فشل لحظة واحدة (دقيقة) مايطلعش تنبيه ---
+  - name: site-blip-no-alert
+    interval: 1m
+    input_series:
+      - series: 'probe_success{job="site_pages",instance="x",scope="app"}'
+        values: '1 1 0 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: SiteDown
+        exp_alerts: []
+
+  # --- حصة القراءات 85% => تحذير فقط؛ 97% => حرج ---
+  - name: firestore-quota
+    interval: 1m
+    input_series:
+      - series: 'ishhanli_firestore_reads_today'
+        values: '42500+0x10 48500+0x10'
+      - series: 'ishhanli_firestore_read_quota'
+        values: '50000+0x20'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: FirestoreReadsHigh
+        exp_alerts:
+          - exp_labels: { severity: warning, scope: app }
+            exp_annotations:
+              summary: "قراءات Firestore فوق 80% من الحصة المجانية"
+              description: "85% من حصة القراءات اليومية اتستهلكت (تقدير من عدّاد التطبيق). لو وصلت 100% Firestore بيرفض الطلبات لحد بداية اليوم الجاي."
+      - eval_time: 8m
+        alertname: FirestoreReadsCritical
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: FirestoreReadsCritical
+        exp_alerts:
+          - exp_labels: { severity: critical, scope: app }
+            exp_annotations:
+              summary: "قراءات Firestore فوق 95% من الحصة المجانية"
+              description: "97% — الموقع على وشك يقف لحد الصبح (UTC)."
+
+  # --- 30% من الحصة مفيش تنبيه ---
+  - name: quota-ok
+    interval: 1m
+    input_series:
+      - series: 'ishhanli_firestore_reads_today'
+        values: '15000+0x15'
+      - series: 'ishhanli_firestore_read_quota'
+        values: '50000+0x15'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: FirestoreReadsHigh
+        exp_alerts: []
+
+  # --- طفرة أخطاء: +12 في 15 دقيقة => AppErrorsSpike (تحذير) ولا حرج ---
+  - name: errors-spike
+    interval: 1m
+    input_series:
+      - series: 'ishhanli_app_errors_today'
+        values: '0+0x15 12+0x10'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AppErrorsSpike
+        exp_alerts:
+          - exp_labels: { severity: warning, scope: app }
+            exp_annotations:
+              summary: "أخطاء التطبيق زادت 12 في آخر 15 دقيقة"
+              description: "شوف تاب «المراقبة» في لوحة الأدمن أو لوحة Logs في Grafana (source=server/client)."
+      - eval_time: 20m
+        alertname: AppErrorsCritical
+        exp_alerts: []
+
+  # --- تصفير العدّاد عند منتصف الليل (UTC) مايطلعش تنبيه غلط ---
+  - name: errors-day-rollover-no-alert
+    interval: 1m
+    input_series:
+      - series: 'ishhanli_app_errors_today'
+        values: '300+0x10 0+0x10'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: AppErrorsSpike
+        exp_alerts: []
+
+  # --- 429 كتير ---
+  - name: rate-limited-spike
+    interval: 1m
+    input_series:
+      - series: 'ishhanli_denied_requests_today{code="429"}'
+        values: '0+0x15 150+0x10'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: RateLimitedSpike
+        exp_alerts:
+          - exp_labels: { severity: warning, scope: app, code: "429" }
+            exp_annotations:
+              summary: "طلبات كتير اترفضت بـ429 (150 في 15 دقيقة)"
+              description: "ممكن هجوم/سكربت بيضرب الـAPI. راجع لوجات Loki."
+
+  # --- شهادة TLS هتخلص بعد يومين => حرج + تحذير ---
+  - name: cert-expiry
+    interval: 1m
+    input_series:
+      - series: 'probe_ssl_earliest_cert_expiry{job="site_pages",instance="s",scope="app"}'
+        values: '172800+0x120'   # 2 يوم من epoch 0 ، والوقت الحالي بيبدأ من 0
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: SiteCertExpiryCritical
+        exp_alerts:
+          - exp_labels: { severity: critical, scope: app, job: site_pages, instance: s }
+            exp_annotations:
+              summary: "شهادة TLS هتخلص خلال أقل من 3 أيام: s"
+              description: "باقي 2.0 يوم."
+
+  # --- هدف واقف (exporter) ---
+  - name: target-down
+    interval: 1m
+    input_series:
+      - series: 'up{job="ishhanli_app",instance="ishhanli-exporter:9120"}'
+        values: '1 1 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TargetDown
+        exp_alerts:
+          - exp_labels: { severity: critical, scope: infra, job: ishhanli_app, instance: "ishhanli-exporter:9120" }
+            exp_annotations:
+              summary: "الهدف واقف: ishhanli_app (ishhanli-exporter:9120)"
+              description: "Prometheus مش قادر يسحب من ishhanli_app من دقيقتين."
+
+  # --- القرص 4% => تحذير + حرج ---
+  - name: disk-critical
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{mountpoint="/",fstype="ext4",instance="n"}'
+        values: '4000000000+0x15'
+      - series: 'node_filesystem_size_bytes{mountpoint="/",fstype="ext4",instance="n"}'
+        values: '100000000000+0x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: HostDiskCritical
+        exp_alerts:
+          - exp_labels: { severity: critical, scope: host, mountpoint: "/", fstype: ext4, instance: n }
+            exp_annotations:
+              summary: "مساحة القرص أقل من 5%"
+              description: "باقي 4.0% — المراقبة ممكن تقف."
+
+  # --- حاوية اختفت أكتر من دقيقة ---
+  - name: container-down
+    interval: 1m
+    input_series:
+      - series: 'container_last_seen{name="mon-loki"}'
+        values: '0 60 120 120 120 120 120 120'   # بيتجمّد عند 120 ثانية
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: ContainerDown
+        exp_alerts:
+          - exp_labels: { severity: critical, scope: container, name: mon-loki }
+            exp_annotations:
+              summary: "حاوية المراقبة واقفة: mon-loki"
+              description: "الحاوية اختفت من cAdvisor من أكتر من دقيقة."

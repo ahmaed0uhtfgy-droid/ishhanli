@@ -2,7 +2,7 @@ import { vehicleSelect, wireVehicleSelect } from '../vpicker.js';
 import { attachDocCheck } from '../docCheck.js';
 import { docSpecs, missingDocs, DOC_DEFAULTS, driverDocRows } from '../docs-ui.js';
 import { auth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, deleteUser, RecaptchaVerifier, linkWithPhoneNumber, GoogleAuthProvider, signInWithPopup, signInWithRedirect, popupResolver, markRedirect } from '../firebase.js';
-import { api, poll } from '../api.js';
+import { api } from '../api.js';
 import { gpoll } from '../sync.js';
 import { APP } from '../config.js';
 import { state } from '../state.js';
@@ -81,7 +81,6 @@ export function renderRegister(el, query) {
   let role = ['driver', 'company'].includes(query.get('role')) ? 'driver' : 'customer';
   const needsAccount = !auth.currentUser;
   const refPre = (query.get('ref') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12); // كود إحالة من رابط المشاركة
-  const file = (name, key, req = true) => html`<label class="f">${t(key)}<input type="file" name="${name}" accept="image/*" ${req ? 'required' : ''}></label>`;
   render(el, html`<div class="auth card stack">
     <h1>${t('auth.registerTitle')}</h1>
     ${needsAccount ? html`${GOOGLE_BTN()}<p class="hint" style="text-align:center">${t('auth.orEmail')}</p>` : html`<div class="action info">${t('auth.completeProfile')}</div>`}

@@ -1,0 +1,59 @@
+groups:
+  - name: infra
+    rules:
+      - alert: TargetDown
+        expr: up == 0
+        for: 2m
+        labels: { severity: critical, scope: infra }
+        annotations:
+          summary: "الهدف واقف: {{ $labels.job }} ({{ $labels.instance }})"
+          description: "Prometheus مش قادر يسحب من {{ $labels.job }} من دقيقتين."
+      - alert: HostHighCPU
+        expr: 100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85
+        for: 10m
+        labels: { severity: warning, scope: host }
+        annotations:
+          summary: "استهلاك CPU عالي على سيرفر المراقبة"
+          description: "{{ $value | printf \"%.0f\" }}% لمدة 10 دقايق."
+      - alert: HostHighMemory
+        expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 > 90
+        for: 10m
+        labels: { severity: warning, scope: host }
+        annotations:
+          summary: "الرام على سيرفر المراقبة فوق 90%"
+          description: "{{ $value | printf \"%.0f\" }}% مستخدم لمدة 10 دقايق."
+      - alert: HostDiskLow
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs",mountpoint="/"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs",mountpoint="/"}) * 100 < 15
+        for: 10m
+        labels: { severity: warning, scope: host }
+        annotations:
+          summary: "مساحة القرص أقل من 15%"
+          description: "باقي {{ $value | printf \"%.0f\" }}%. Prometheus وLoki بيكتبوا على القرص."
+      - alert: HostDiskCritical
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs",mountpoint="/"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs",mountpoint="/"}) * 100 < 5
+        for: 5m
+        labels: { severity: critical, scope: host }
+        annotations:
+          summary: "مساحة القرص أقل من 5%"
+          description: "باقي {{ $value | printf \"%.1f\" }}% — المراقبة ممكن تقف."
+      - alert: ContainerDown
+        expr: time() - container_last_seen{name=~"mon-.+"} > 60
+        for: 1m
+        labels: { severity: critical, scope: container }
+        annotations:
+          summary: "حاوية المراقبة واقفة: {{ $labels.name }}"
+          description: "الحاوية اختفت من cAdvisor من أكتر من دقيقة."
+      - alert: ContainerHighMemory
+        expr: (container_memory_working_set_bytes{name=~"mon-.+"} / (container_spec_memory_limit_bytes{name=~"mon-.+"} > 0)) * 100 > 90
+        for: 10m
+        labels: { severity: warning, scope: container }
+        annotations:
+          summary: "حاوية قربت على حد الرام: {{ $labels.name }}"
+          description: "{{ $value | printf \"%.0f\" }}% من الحد المسموح (mem_limit في compose)."
+      - alert: LokiIngestionErrors
+        expr: sum(rate(loki_discarded_samples_total[10m])) > 0
+        for: 10m
+        labels: { severity: warning, scope: logs }
+        annotations:
+          summary: "Loki بيرفض لوجات"
+          description: "أسطر بتتشال (سبب: {{ $labels.reason }}). راجع حدود الإدخال أو توقيتات الأسطر."

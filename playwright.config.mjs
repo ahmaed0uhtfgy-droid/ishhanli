@@ -15,7 +15,7 @@ export default defineConfig({
     // مسار كامل عبر HTTP بدون متصفح (بيشتغل في أي بيئة)
     { name: 'api', testMatch: '**/api-flow.spec.mjs' },
     // اختبارات المتصفح الحقيقي (محتاجة: npx playwright install chromium)
-    { name: 'ui', testMatch: ['**/ui.spec.mjs', '**/a11y.spec.mjs', '**/changes.spec.mjs'], use: { ...devices['Desktop Chrome'], locale: 'ar-EG' } },
+    { name: 'ui', testMatch: ['**/ui.spec.mjs', '**/a11y.spec.mjs', '**/changes.spec.mjs', '**/live.spec.mjs'], use: { ...devices['Desktop Chrome'], locale: 'ar-EG' } },
     { name: 'ui-mobile', testMatch: '**/ui.spec.mjs', use: { ...devices['Pixel 7'], locale: 'ar-EG' } },
   ],
 });

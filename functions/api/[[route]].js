@@ -1,13 +1,13 @@
 // كل المنطق الحساس (الصلاحيات، السعر، Escrow، العمولة، المحفظة، النزاعات) بيتنفذ هنا على السيرفر (Cloudflare Pages Functions).
 // البيانات في Firestore، والمتصفح مالوش وصول مباشر ليها: كل قراءة وكتابة بتعدّي من هنا وبتتفلتر حسب دور المستخدم.
 import { HttpError, verifyIdToken, newId } from '../_lib/core.js';
-import { F, STAMP_KINDS, STAMP_PATH, now, rateLimit, rateTake, rateTakeMem, walletCredit, walletTx, userOut, fleetOut, withdrawalOut, txOut, disputeOut, loadOrder, hydrateOrder, orderUpdate, orderOut, auditLog } from '../_lib/db.js';
+import { F, STAMP_KINDS, now, rateLimit, rateTake, rateTakeMem, walletCredit, walletTx, userOut, fleetOut, withdrawalOut, txOut, disputeOut, loadOrder, hydrateOrder, orderUpdate, orderOut, auditLog } from '../_lib/db.js';
 import { randomBase32, totpMatch, otpauthURL, sealSecret, openSecret, isSealed } from '../_lib/totp.js';
 import { collectDocs, docState, missingForActivation, ALL_DOC_KEYS, REF_FIELD, DOC_LABELS } from '../_lib/docs.js';
 import { loadSettings, clearSettingsCache, sanitizeSettings, distanceKm, calcPrice, calcPassengerPrice, effectiveCommissionPct, canServe, cancelSplit, couponDiscount, haversineM, split, dueOf, lateKinds, guardOf, codPeriodOf, codPeriodBounds, codSplit, codStatements, codBlocked } from '../_lib/logic.js';
-import { cpOn, cpBlocked, cfOn, cfBlocked, cfDue, dcDue, dcBlocked, dcPayable, dcFeesOn, dcFixedFee, kmFeeOf, vehicleOfSize, fineCredit } from '../_lib/logic.js';
+import { cpOn, cpBlocked, cfOn, cfBlocked, cfDue, dcBlocked, dcPayable, dcFeesOn, dcFixedFee, kmFeeOf, vehicleOfSize, fineCredit } from '../_lib/logic.js';
 import { saveFile, ownFiles, readFile, sweepOrphanFiles } from '../_lib/files.js';
-import { notify, dispatchNewOrder, notifyOpenNearby, adminIds, orderNo, pushEnabled, renderMsg } from '../_lib/push.js';
+import { notify, dispatchNewOrder, notifyOrderTaken, testPush, notifyOpenNearby, adminIds, orderNo, pushEnabled, renderMsg } from '../_lib/push.js';
 import { isDay, cairoDayRange, cairoDayOf } from '../_lib/day.js';
 import { buildAnalytics } from '../_lib/analytics.js';
 import { trustOf } from '../_lib/trust.js';
@@ -128,7 +128,7 @@ const driverLoc = async (c) => {
 };
 /** نطاق الطلبات: الطلب بعيد عن موقع السواق أكتر من الحد = ممنوع (من غير موقع معروف مبنمنعش — القائمة أصلاً مابتعرضش حاجة من غير موقع) */
 const radiusGate = async (c, s, o) => {
-  if (!(s.jobsRadiusKm > 0)) return;
+  if (!(s.jobsRadiusKm > 0) || c.adminAssign === true) return; // تعيين الأدمن للسواق: الأدمن هو اللي قرر
   const me = await driverLoc(c);
   if (me && o.pickup && haversineM(me, o.pickup) > s.jobsRadiusKm * 1000) throw new HttpError(403, 'out_of_range');
 };
@@ -192,7 +192,6 @@ const ACTIVE = ['heading_pickup', 'picked_up', 'in_transit'];
 const NEXT = { paid: 'heading_pickup', heading_pickup: 'picked_up', picked_up: 'in_transit', in_transit: 'delivered' };
 // إرسال الإشعارات في الخلفية: ما بيبطّأش الرد، وأي فشل فيه ما بيكسّرش العملية الأساسية
 // كود التسليم: بيتولّد من الطلب نفسه بـ HMAC بسر السيرفر (مش متخزّن في أي مكان فمش ممكن يتسرّب من تصدير أو قاعدة بيانات)
-const codeActive = (env, s) => s.deliveryCode === true && !!env.DELIVERY_CODE_SECRET;
 const codeNeeded = (env, s, o) => !!env.DELIVERY_CODE_SECRET && (s.deliveryCode === true || o.guard === 'high'); // الشحنة العالية (حراسة القيمة) كودها إجباري حتى لو الإعداد العام مقفول
 async function deliveryCodeOf(env, orderId, label = 'dc') { // 'dc' = كود التسليم، 'sc' = كود بداية الرحلة
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.DELIVERY_CODE_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -873,6 +872,7 @@ const ROUTES = {
     ]);
     cfNotifyCrossed(c, sCf, c.uid, cf);
     dcNotifyCrossed(c, sCf, c.uid, dc);
+    bg(c, notifyOrderTaken(c.env, o, sCf, [c.uid])); // باقي السواقين المقترح عليهم الطلب: اتاخد، الزرار يروح ومحدش تاني ياخده
     bg(c, notify(c.env, [o.customerId], direct ? 'accepted_direct' : prepaid ? 'accepted_prepaid' : 'accepted', { driver: u.name, no: orderNo(o.id) }, { url: `/#/order/${o.id}` }));
     return { ok: true };
   },
@@ -938,6 +938,7 @@ const ROUTES = {
     dcNotifyCrossed(c, sCf, d.uid, dc);
     bg(c, notify(c.env, [d.uid], 'offer_accepted', { price: f.price, no: orderNo(o.id) }, { url: `/#/order/${o.id}` }));
     bg(c, notify(c.env, others.map((r) => r.driver_id), 'offer_rejected', { no: orderNo(o.id) }, { url: '/#/driver' }));
+    bg(c, notifyOrderTaken(c.env, o, sCf, [d.uid, ...others.map((r) => r.driver_id)])); // السواقين التانيين اللي ماقدّموش عرض
     return { ok: true };
   },
   async 'offers/reject'(c) {
@@ -963,7 +964,7 @@ const ROUTES = {
     let prev = null;
     if (ts) { prev = await F.get(c.env, `driver_presence/${c.uid}`); if (prev?.client_ts > ts) return { online: !!prev.online, stale: true }; }
     const data = { uid: c.uid, online, seen_at: now(), ...(ts ? { client_ts: ts } : {}) };
-    if (c.body.lat != null) { const p = point(c.body, false); data.lat = p.lat; data.lng = p.lng; } // من غير إحداثيات: بنحتفظ بآخر موقع معروف
+    if (c.body.lat != null) { const p = point(c.body, false); data.lat = p.lat; data.lng = p.lng; data.loc_at = now(); } // من غير إحداثيات: بنحتفظ بآخر موقع معروف
     await F.run(c.env, [F.patch(`driver_presence/${c.uid}`, data)]);
     // لسه بقى «متاح» (كان مش متاح أو النبض واقف من +10 دقايق) ومعاه موقع: نبلّغه بالطلبات المفتوحة القريبة اللي تناسبه. من غير قراءات زيادة (prev متقري أصلاً)
     if (online && ts && data.lat != null && !(prev?.online && prev.seen_at > now() - 600000)) {
@@ -1007,6 +1008,10 @@ const ROUTES = {
     const mine = (await F.query(c.env, 'push_tokens', { eq: { uid: c.uid }, limit: 50 })).sort(byDesc('last_seen')).slice(5); // 5 أجهزة كحد أقصى للمستخدم
     if (mine.length) await F.run(c.env, mine.map((r) => F.del(`push_tokens/${r._id}`)));
     return { ok: true, push: pushEnabled(c.env) };
+  },
+  async 'push/test'(c) { // إشعار تجريبي للمستخدم نفسه + سبب الفشل لو فيه (التشخيص)
+    await rateTake(c.env, 'push_test', c.uid, 600e3, 5, 'too_many_requests');
+    return testPush(c.env, c.uid);
   },
   async 'push/unregister'(c) {
     const r = await F.get(c.env, `push_tokens/${await sha256hex(str(c.body.token, 20, 4096))}`);
@@ -1115,6 +1120,39 @@ const ROUTES = {
     const tpl = direct ? 'delivered_direct' : next === 'picked_up' && patch.startVerified ? (patch.startVerified === 'code' ? 'trip_started' : 'trip_started_nocode') : o.service === 'passengers' ? `${next}_p` : next;
     bg(c, notify(c.env, [o.customerId], tpl, { no: orderNo(o.id) }, { url: `/#/order/${o.id}` }));
     return { ok: true, status: direct ? 'completed' : next };
+  },
+
+  // ---------- الأدمن يسجّل «موافقة السواق على الطلب» بالنيابة عنه (مثلاً اتفقوا بالتليفون): نفس مسار القبول بالظبط بكل فحوصاته، بس بهوية السواق المختار ----------
+  async 'admin/order-assign'(c) {
+    const admin = await need(c, ['admin']);
+    const driverId = uidOf(c.body.driverId), orderId = docId(c.body.orderId), note = str(c.body.note, 5, 300);
+    const drv = await F.get(c.env, `users/${driverId}`);
+    if (!drv || drv.role !== 'driver' || drv.status !== 'active') throw new HttpError(409, 'bad_driver');
+    const out = await ROUTES['orders/accept']({ ...c, uid: driverId, adminAssign: true, body: { orderId, agree: true } }); // أي فحص بيفشل (حظر، حد عمولة، عربية، طلب اتاخد) بيرمي خطأه هنا
+    await F.run(c.env, [auditLog(admin, 'order.assign', { targetType: 'order', targetId: orderId, note, meta: { driverId } })]);
+    bg(c, notify(c.env, [driverId], 'admin_advanced', { no: orderNo(orderId) }, { url: `/#/order/${orderId}` }));
+    return out;
+  },
+
+  // ---------- الأدمن يسجّل استلام/تسليم الشحنة بالنيابة عن السواق (سبب مكتوب إجباري + سجل تدقيق). مش بيحرّر فلوس: التسليم بالنيابة مش «متحقق منه» فالتحرير بيفضل بتأكيد العميل أو الأدمن ----------
+  async 'admin/order-advance'(c) {
+    const admin = await need(c, ['admin']);
+    const o = await loadOrder(c.env, docId(c.body.orderId));
+    const FROM = { picked_up: ['paid', 'heading_pickup'], delivered: ['picked_up', 'in_transit'] }, to = String(c.body.to || '');
+    if (!FROM[to]?.includes(o.status) || !o.driverId) throw new HttpError(409, 'bad_state');
+    const note = str(c.body.note, 5, 300);
+    if (o.direct === true || (to === 'delivered' && o.cod?.amount > 0 && !o.codCollectedAt)) throw new HttpError(409, 'admin_use_driver'); // دفع مباشر/تحصيل: دفتر العمولة بيمشي بتأكيد السواق نفسه
+    const drv = await F.get(c.env, `users/${o.driverId}`);
+    if (to === 'picked_up' && drv?.account_type === 'company' && !o.handler) throw new HttpError(409, 'handler_required');
+    const s = await loadSettings(c.env), t = now();
+    const patch = { status: to, adminForced: { by: admin.uid, to, at: t, note } };
+    if (to === 'picked_up') { patch.pickedUpAt = t; patch.startedAt = t; patch.deadlineAt = t + Math.round(((o.distanceKm || 0) / s.avgSpeedKmh) * 60 + s.deliveryBufferMin) * 60000; }
+    else { patch.deliveredAt = t; if (o.service !== 'passengers') { patch.deliveredWithoutCode = true; patch.noCodeReason = 'admin'; } } // من غير تحقق = مفيش تحرير تلقائي
+    await F.run(c.env, [...orderUpdate(c.env, o, patch, L(to, admin.uid, { note: 'admin_forced' })), auditLog(admin, 'order.advance', { targetType: 'order', targetId: o.id, note, meta: { to, from: o.status } })]);
+    const tpl = o.service === 'passengers' ? `${to}_p` : to;
+    bg(c, notify(c.env, [o.customerId], tpl, { no: orderNo(o.id) }, { url: `/#/order/${o.id}` }));
+    bg(c, notify(c.env, [o.driverId], 'admin_advanced', { no: orderNo(o.id) }, { url: `/#/order/${o.id}` }));
+    return { ok: true, status: to };
   },
 
   // ---------- العميل يأكد الاستلام => تحرير الـ Escrow وخصم العمولة وتحويل الباقي لمحفظة السواق ----------

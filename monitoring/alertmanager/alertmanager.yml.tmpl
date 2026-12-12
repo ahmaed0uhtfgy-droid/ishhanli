@@ -1,0 +1,49 @@
+# Alertmanager — القالب ده بيتحوّل لـalertmanager.yml وقت تشغيل الحاوية (entrypoint في compose بيبدّل __VAR__ من .env).
+# كلمة سر الإيميل مش هنا: بتتقري من ملف secrets/smtp_password (smtp_auth_password_file).
+global:
+  resolve_timeout: 5m
+  smtp_smarthost: '__SMTP_HOST__:__SMTP_PORT__'
+  smtp_from: '__ALERT_FROM__'
+  smtp_auth_username: '__SMTP_USER__'
+  smtp_auth_password_file: /run/secrets/smtp_password
+  smtp_require_tls: true
+
+templates:
+  - /etc/alertmanager/templates/*.tmpl
+
+route:
+  receiver: email
+  group_by: [alertname, scope]
+  group_wait: 30s          # بيجمّع التنبيهات المتزامنة في إيميل واحد
+  group_interval: 5m
+  repeat_interval: 6h      # تذكير كل 6 ساعات لحد ما المشكلة تتحل
+  routes:
+    - matchers: [severity="critical"]
+      receiver: email
+      group_wait: 10s
+      repeat_interval: 1h  # الحرج بيتكرر كل ساعة
+
+receivers:
+  - name: email
+    email_configs:
+      - to: '__ALERT_TO__'
+        send_resolved: true            # إيميل لما المشكلة تتحل
+        headers:
+          Subject: '{{ template "ishhanli.subject" . }}'
+        html: '{{ template "ishhanli.html" . }}'
+
+# قواعد الكتم (inhibition): تنبيه كبير بيكتم التوابع بتاعته عشان ما تتغرقش في إيميلات
+inhibit_rules:
+  # حرج بيكتم التحذير لنفس النوع والهدف (مثلاً FirestoreReadsCritical بيكتم FirestoreReadsHigh)
+  - source_matchers: [severity="critical"]
+    target_matchers: [severity="warning"]
+    equal: [scope, instance]
+  # الموقع واقع => بنكتم الأعراض بس (بطء/شهادة/أخطاء/رفض). تنبيهات حصة Firestore مابتتكتمش: هي غالباً السبب الجذري لوقوع الموقع
+  - source_matchers: [alertname="SiteDown"]
+    target_matchers: [alertname=~"SiteSlow|SiteCert.*|AppErrors.*|RateLimitedSpike|AuthDeniedSpike"]
+  # الـexporter/السيرفر واقف => مالوش لازمة تنبيهات قراءات Firestore (الأرقام قديمة)
+  - source_matchers: [alertname="TargetDown", job="ishhanli_app"]
+    target_matchers: [alertname=~"Firestore.*|AppErrors.*|RateLimitedSpike|AuthDeniedSpike"]
+  # سيرفر المراقبة نفسه واقف (node) => كتم تنبيهات الحاويات والسيرفر
+  - source_matchers: [alertname="TargetDown", job="node"]
+    target_matchers: [scope=~"host|container"]

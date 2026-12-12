@@ -1,0 +1,72 @@
+// Alloy: بيقرا لوجات التطبيق (أخطاء Firestore اللي الـexporter بيكتبها) → يمسح الأسرار → يبعتها Loki.
+// الأسرار بتتمسح هنا قبل ما أي سطر يوصل Loki (يعني مش بتتخزّن أصلاً).
+
+local.file_match "app_errors" {
+  path_targets = [{ "__path__" = "/logs/app-errors.jsonl", "job" = "ishhanli", "service" = "app" }]
+  sync_period  = "15s"
+}
+
+loki.source.file "app_errors" {
+  targets       = local.file_match.app_errors.targets
+  forward_to    = [loki.process.mask.receiver]
+  tail_from_end = false
+}
+
+loki.process "mask" {
+  // 1) فك الـJSON وطلّع حقول للبحث (labels قليلة عشان الكاردينالتي)
+  stage.json {
+    expressions = { ts = "ts", level = "level", source = "source", status = "status" }
+  }
+  stage.timestamp {
+    source = "ts"
+    format = "RFC3339"
+  }
+  stage.labels {
+    values = { level = "level", source = "source" }
+  }
+
+  // 2) مسح الأسرار: stage.replace بيستبدل المجموعة الملتقطة (...) بس، فالمفتاح بيفضل ظاهر والقيمة بتبقى ***
+  // أول قاعدة: Bearer / Basic (لازم تيجي قبل قاعدة key=value، وإلا Authorization: Bearer xxx بيتمسح منه كلمة Bearer والتوكن يتخزّن)
+  stage.replace {
+    expression = "(?i)(?:bearer|basic)\\s+([A-Za-z0-9._~+/=-]{8,})"
+    replace    = "***"
+  }
+  // password / token / secret / api key / authorization بصيغة key=value أو "key":"value"
+  stage.replace {
+    expression = "(?i)(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|apikey|authorization|private[_-]?key|client[_-]?secret)\\\\?[\"']?\\s*[:=]\\s*\\\\?[\"']?([^\\s\"',;&}\\\\]+)"
+    replace    = "***"
+  }
+  // JWT كامل (3 أجزاء)
+  stage.replace {
+    expression = "(eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]*)"
+    replace    = "***JWT***"
+  }
+  // أسرار في الـquery string
+  stage.replace {
+    expression = "(?i)[?&](?:token|access_token|id_token|key|api_key|password|code)=([^&\\s\"']+)"
+    replace    = "***"
+  }
+  // كوكيز
+  stage.replace {
+    expression = "(?i)(?:set-cookie|cookie)\\\\?[\"']?\\s*[:=]\\s*\\\\?[\"']?([^\"'\\\\]+)"
+    replace    = "***"
+  }
+  // مفتاح خاص PEM
+  stage.replace {
+    expression = "(-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----)"
+    replace    = "***PRIVATE KEY***"
+  }
+  // رقم قومي مصري (14 رقم يبدأ 2 أو 3) — بيانات شخصية
+  stage.replace {
+    expression = "\\b([23][0-9]{13})\\b"
+    replace    = "***NID***"
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

@@ -1,7 +1,7 @@
 // تبويب «المواقع المربوطة» للأدمن: مواقع شريكة (متاجر) بتكلّم اشحنلي من السيرفر بمفتاح خاص. إنشاء/تعديل/تدوير مفتاح، وإيقاف/تفعيل روابط المتاجر مع الشركات، وآخر الطلبات.
 import { api } from '../api.js';
 import { t } from '../i18n.js';
-import { html, render, toast, errMsg, fmtMoney, fmtDate, confirmDialog, promptDialog, loadFail, loadedOk } from '../ui.js';
+import { html, render, toast, errMsg, fmtMoney, fmtDate, confirmDialog, loadFail, loadedOk } from '../ui.js';
 
 export function renderAdminPartners(body) {
   let dead = false, shownKey = null;

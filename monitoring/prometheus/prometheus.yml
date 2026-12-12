@@ -1,0 +1,58 @@
+# Prometheus — بيسحب كل 15 ثانية. مفيش أي جزء منه متاح للإنترنت (البورت على 127.0.0.1 بس من compose).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 10s
+  external_labels:
+    site: ishhanli
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+scrape_configs:
+  # --- المراقبة نفسها ---
+  - job_name: prometheus
+    static_configs: [{ targets: ['localhost:9090'] }]
+  - job_name: alertmanager
+    static_configs: [{ targets: ['alertmanager:9093'] }]
+  - job_name: loki
+    static_configs: [{ targets: ['loki:3100'] }]
+  - job_name: alloy
+    static_configs: [{ targets: ['alloy:12345'] }]
+  - job_name: grafana
+    static_configs: [{ targets: ['grafana:3000'] }]
+
+  # --- سيرفر المراقبة والحاويات ---
+  - job_name: node
+    static_configs: [{ targets: ['node-exporter:9100'] }]
+  - job_name: cadvisor
+    static_configs: [{ targets: ['cadvisor:8080'] }]
+
+  # --- التطبيق: عدّادات Firestore والأخطاء (الـexporter بيرد من الكاش، فالـ15 ثانية من غير تكلفة قراءات) ---
+  - job_name: ishhanli_app
+    static_configs: [{ targets: ['ishhanli-exporter:9120'] }]
+
+  # --- فحص الموقع من بره (التوفر + السرعة + شهادة TLS). كل 60 ثانية عشان /api/health بيعمل قراءة Firestore (~1440/يوم = ~3% من الحصة) ---
+  - job_name: site_probe
+    scrape_interval: 60s
+    metrics_path: /probe
+    params: { module: [http_health] }
+    file_sd_configs: [{ files: ['/etc/prometheus/targets/site-health.yml'] }]
+    relabel_configs: &probe_relabel
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+  - job_name: site_pages
+    scrape_interval: 60s
+    metrics_path: /probe
+    params: { module: [http_2xx] }
+    file_sd_configs: [{ files: ['/etc/prometheus/targets/site-pages.yml'] }]
+    relabel_configs: *probe_relabel

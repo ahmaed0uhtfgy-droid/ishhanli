@@ -405,6 +405,17 @@ FS.patch('driver_presence/drv3', { seen_at: 1 });
 fcm.length = 0; await ok('طلب', call('cust3', 'orders/create', { ...base, size: 'small', photos: await cargo3() }, envPush));
 check('حالة "متاح" القديمة (أكتر من 12 ساعة) ما بيوصلهاش إشعار', fcm.length === 1 && fcm[0].token === tokens.drv4);
 await ok('drv3 يجدد حضوره', call('drv3', 'driver/presence', { online: true }));
+// أول سواق يقبل الطلب: باقي السواقين المقترح عليهم يتبلّغوا إنه اتاخد (بنفس tag الطلب الجديد فبيستبدل إشعاره)، وقبولهم بعد كده بيترفض
+fcm.length = 0;
+const oTake = await ok('طلب صغير لاختبار القفل', call('cust3', 'orders/create', { ...base, size: 'small', photos: JSON.parse(orderRow(oSmall.id).data).photos }, envPush)); // نفس صورة طلب سابق (عشان حد رفع الصور للعميل)
+check('الطلب الجديد اتبعت لـ drv3 و drv4 (بالقفل)', fcm.length === 2 && fcm.some((m) => m.token === tokens.drv3) && fcm.some((m) => m.token === tokens.drv4));
+fcm.length = 0;
+await ok('drv3 يقبل الطلب', call('drv3', 'orders/accept', { orderId: oTake.id }, envPush));
+{ const taken = fcm.filter((m) => m.type === 'order_taken');
+  check('drv4 بس اتبلّغ إن الطلب اتاخد (مش السواق اللي قبل، ومش سواق برا النطاق)', taken.length === 1 && taken[0].token === tokens.drv4 && taken[0].tag === `order-${oTake.id}`); }
+await bad('drv4 يقبل بعد ما اتاخد', call('drv4', 'orders/accept', { orderId: oTake.id }, envPush), 409, 'order_not_open');
+check('الطلب مفضل للسواق الأول', orderRow(oTake.id).driver_id === 'drv3');
+await ok('العميل يلغي طلب القفل (تنضيف)', call('cust3', 'orders/cancel', { orderId: oTake.id }, envPush));
 // جهاز ميت يتشال
 deadTokens.add(tokens.drv4); fcm.length = 0;
 await ok('طلب', call('cust3', 'orders/create', { ...base, size: 'medium', photos: await cargo3() }, envPush));
@@ -1355,6 +1366,61 @@ console.log('\n— الإلغاء برسوم والبلاغات والطوارئ
   for (let i = 0; i < 8; i++) await bad(`كود غلط ${i + 1}`, call('admin1', 'admin/2fa/enable', { code: '000000' }, env2), 400, 'totp_bad_code');
   await bad('المحاولة التاسعة تتحظر', call('admin1', 'admin/2fa/enable', { code: '000000' }, env2), 429, 'too_many_attempts');
   FS.put('settings/pricing', { v: JSON.stringify({ autoApproveCustomers: false }) });
+}
+
+// ================== إشعار تجريبي + تحديث الأدمن للحالة بالنيابة عن السواق ==================
+console.log('\n-- إشعار تجريبي + الأدمن يسجّل الاستلام/التسليم --');
+{
+  fcm.length = 0;
+  const r = await ok('إشعار تجريبي لسواق عنده جهاز مسجّل', call('drv4', 'push/test', {}, envPush));
+  check('الإشعار التجريبي وصل (sent=1) واتبعت لجهازه', r.ok === true && r.sent === 1 && fcm.length === 1 && fcm[0].token === tokens.drv4 && fcm[0].type === 'push_test');
+  const noTok = await ok('إشعار تجريبي من غير جهاز', call('cust2', 'push/test', {}, envPush));
+  check('من غير جهاز: السبب no_token (مش فشل صامت)', noTok.ok === false && noTok.step === 'no_token');
+  check('الإشعارات مقفولة من السيرفر: السبب server_disabled', (await call('drv4', 'push/test', {})).step === 'server_disabled');
+  deadTokens.add(tokens.drv4);
+  const gone = await ok('إشعار تجريبي لجهاز منتهي', call('drv4', 'push/test', {}, envPush));
+  check('جهاز منتهي: السبب token_gone والتوكن اتمسح', gone.ok === false && gone.step === 'token_gone' && !FS.list('push_tokens').some((t_) => t_.token === tokens.drv4));
+  deadTokens.clear(); await call('drv4', 'push/register', { token: tokens.drv4 });
+
+  const oAdv = await ok('طلب لاختبار تحديث الأدمن', call('cust3', 'orders/create', { ...base, size: 'small', photos: JSON.parse(orderRow(oSmall.id).data).photos }, envPush));
+  await bad('الأدمن مايقدرش يسجّل استلام قبل ما يبقى فيه سواق', call('admin1', 'admin/order-advance', { orderId: oAdv.id, to: 'picked_up', note: 'اختبار السبب' }), 409, 'bad_state');
+  await ok('drv4 يقبل', call('drv4', 'orders/accept', { orderId: oAdv.id }, envPush));
+  FS.patch(`orders/${oAdv.id}`, { status: 'paid', escrow_status: 'held' });
+  await bad('سواق مايقدرش يستخدم أداة الأدمن', call('drv4', 'admin/order-advance', { orderId: oAdv.id, to: 'picked_up', note: 'اختبار السبب' }), 403);
+  await bad('السبب إجباري (5 حروف)', call('admin1', 'admin/order-advance', { orderId: oAdv.id, to: 'picked_up', note: 'x' }), 400);
+  await bad('مايقفزش للتسليم من غير استلام', call('admin1', 'admin/order-advance', { orderId: oAdv.id, to: 'delivered', note: 'اختبار السبب' }), 409, 'bad_state');
+  await ok('الأدمن يسجّل استلام الشحنة', call('admin1', 'admin/order-advance', { orderId: oAdv.id, to: 'picked_up', note: 'السواق مكلمني والتطبيق واقف' }, envPush));
+  check('الحالة بقت picked_up ومتعلّمة إنها من الأدمن', orderRow(oAdv.id).status === 'picked_up' && /adminForced/.test(orderRow(oAdv.id).data));
+  await ok('الأدمن يسجّل تسليم الشحنة', call('admin1', 'admin/order-advance', { orderId: oAdv.id, to: 'delivered', note: 'العميل أكد الاستلام بالتليفون' }, envPush));
+  const dRow = orderRow(oAdv.id), dData = JSON.parse(dRow.data);
+  check('التسليم بالنيابة: الحالة delivered ومفيش تحرير تلقائي (من غير تحقق) والفلوس لسه محجوزة', dRow.status === 'delivered' && dRow.escrow_status === 'held' && !dData.deliveryVerified && dData.deliveredWithoutCode === true);
+  check('سجل تدقيق للعمليتين', FS.list('audit').filter((a) => a.action === 'order.advance' && a.target_id === oAdv.id).length === 2);
+  await bad('مرة تانية بعد التسليم', call('admin1', 'admin/order-advance', { orderId: oAdv.id, to: 'delivered', note: 'اختبار السبب' }), 409, 'bad_state');
+}
+
+// ================== الأدمن يوافق بالنيابة عن السواق + موقع قديم مايستبعدش السواق من الإشعار ==================
+console.log('\n-- تعيين الأدمن للسواق + موقع قديم --');
+{
+  const photos = JSON.parse(orderRow(oSmall.id).data).photos;
+  fcm.length = 0;
+  FS.patch('driver_presence/drv3', { online: true, seen_at: Date.now(), lat: 10.0, lng: 10.0, loc_at: 1 }); // موقع قديم جداً وبعيد جداً (مش عند الطلب)
+  const oAs = await ok('طلب لاختبار التعيين', call('cust3', 'orders/create', { ...base, size: 'small', photos }, envPush));
+  check('سواق موقعه قديم (أقدم من 30 دقيقة) لسه بيتبلّغ بالطلب (مش بيتستبعد بموقع قديم)', fcm.some((m) => m.token === tokens.drv3 && m.type !== 'order_taken'));
+  FS.patch('driver_presence/drv3', { lat: 10.0, lng: 10.0, loc_at: Date.now() }); // موقع حديث وبعيد
+  fcm.length = 0;
+  const oFar = await ok('طلب تاني (السواق بعيد بموقع حديث)', call('cust3', 'orders/create', { ...base, size: 'small', photos }, envPush));
+  check('موقع حديث وبعيد برا النطاق: مش بيتبلّغ', !fcm.some((m) => m.token === tokens.drv3));
+  await bad('سواق مايقدرش يوافق بالنيابة', call('drv4', 'admin/order-assign', { orderId: oAs.id, driverId: 'drv4', note: 'اختبار السبب' }), 403);
+  await bad('عميل مايقدرش', call('cust2', 'admin/order-assign', { orderId: oAs.id, driverId: 'drv4', note: 'اختبار السبب' }), 403);
+  await bad('السبب إجباري', call('admin1', 'admin/order-assign', { orderId: oAs.id, driverId: 'drv4', note: 'x' }), 400);
+  await bad('مش سواق (عميل)', call('admin1', 'admin/order-assign', { orderId: oAs.id, driverId: 'cust2', note: 'اتفقنا بالتليفون' }), 409, 'bad_driver');
+  FS.patch('driver_presence/drv4', { lat: 10.0, lng: 10.0, loc_at: Date.now() }); // بعيد عن الطلب: التعيين مايتحجبش بالنطاق (الأدمن هو اللي قرر)
+  await ok('الأدمن يوافق بالنيابة عن drv4', call('admin1', 'admin/order-assign', { orderId: oAs.id, driverId: 'drv4', note: 'اتفقنا بالتليفون' }, envPush));
+  check('الطلب اتقبل بهوية السواق المختار', orderRow(oAs.id).driver_id === 'drv4' && orderRow(oAs.id).status === 'accepted');
+  check('سجل تدقيق للتعيين', FS.list('audit').some((a) => a.action === 'order.assign' && a.target_id === oAs.id));
+  await bad('محدش تاني ياخده بعد كده', call('drv3', 'orders/accept', { orderId: oAs.id }, envPush), 409, 'order_not_open');
+  await bad('ولا الأدمن يعيّن تاني', call('admin1', 'admin/order-assign', { orderId: oAs.id, driverId: 'drv3', note: 'اتفقنا بالتليفون' }), 409, 'order_not_open');
+  void oFar;
 }
 
 console.log(`\n✅ كل الاختبارات نجحت (${pass})`);

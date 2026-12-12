@@ -7,3 +7,11 @@ export const getPos = () => new Promise((res, rej) => {
   navigator.geolocation.getCurrentPosition((p) => { last = { lat: p.coords.latitude, lng: p.coords.longitude, at: Date.now() }; res({ lat: last.lat, lng: last.lng }); },
     (e) => rej(Object.assign(new Error('geo'), { code: e.code === 1 ? 'geo_denied' : 'geo_failed' })), { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 });
 });
+
+/** متابعة موقع السواق وهو ماشي (بتحدّث آخر موقع معروف). بيرجّع دالة إيقاف. من غير صلاحية/دعم: بيرجّع دالة فاضية. */
+export function watchPos(onMove) {
+  if (!navigator.geolocation) return () => {};
+  const id = navigator.geolocation.watchPosition((p) => { last = { lat: p.coords.latitude, lng: p.coords.longitude, at: Date.now() }; try { onMove?.({ lat: last.lat, lng: last.lng }); } catch { /* مستمع بايظ مايوقفش المتابعة */ } },
+    () => {}, { enableHighAccuracy: true, maximumAge: 10000, timeout: 30000 });
+  return () => navigator.geolocation.clearWatch(id);
+}
