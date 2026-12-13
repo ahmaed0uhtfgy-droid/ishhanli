@@ -26,7 +26,7 @@ const FS = makeFirestore(PROJECT);
 const saPair = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
 const saPem = '-----BEGIN PRIVATE KEY-----\n' + Buffer.from(await crypto.subtle.exportKey('pkcs8', saPair.privateKey)).toString('base64').match(/.{1,64}/g).join('\n') + '\n-----END PRIVATE KEY-----\n';
 const SA = JSON.stringify({ client_email: 'sa@demo.iam', private_key: saPem, project_id: PROJECT });
-const env = { FIREBASE_PROJECT_ID: PROJECT, FIREBASE_SERVICE_ACCOUNT: SA, SETTINGS_TTL_MS: '0', STAMP_TTL_MS: '0', PUSH_DISABLED: '1', METRICS_DISABLED: '1', API_RATE_DISABLED: '1', ALLOW_TEST_PAYMENTS: '1' }; // الإشعارات والعدّادات متوقفة هنا (envPush بيشغّل الإشعارات)
+const env = { FIREBASE_PROJECT_ID: PROJECT, FIREBASE_SERVICE_ACCOUNT: SA, SETTINGS_TTL_MS: '0', STAMP_TTL_MS: '0', PUSH_DISABLED: '1', METRICS_DISABLED: '1', API_RATE_DISABLED: '1' }; // الإشعارات والعدّادات متوقفة هنا (envPush بيشغّل الإشعارات)
 const envPush = { ...env, PUSH_DISABLED: '0' };
 // مساعدات فحص مباشر لمحتوى القاعدة
 const U = (uid) => FS.get(`users/${uid}`);
@@ -1271,9 +1271,9 @@ console.log('\n— الإلغاء برسوم والبلاغات والطوارئ
   FS.put('settings/pricing', { v: JSON.stringify({ autoApproveCustomers: false }) });
 }
 
-// ------------------ الدفع التجريبي + عميل من غير رقم قومي ------------------
+// ------------------ الدفع + عميل من غير رقم قومي ------------------
 {
-  FS.put('settings/pricing', { v: JSON.stringify({}) }); // الافتراضي: تجريبي شغال + العميل بيتفعّل تلقائياً
+  FS.put('settings/pricing', { v: JSON.stringify({}) }); // الافتراضي: العميل بيتفعّل تلقائياً
   await ok('عميل من غير رقم قومي', call('ptCu', 'register', { role: 'customer', name: 'عميل بدون رقم', phone: '01088880001', idRef: await up('ptCu', 'id') }));
   check('العميل متفعّل ومن غير رقم قومي', U('ptCu').status === 'active' && !U('ptCu').national_id);
   await ok('عميل تاني من غير رقم قومي', call('ptCu2', 'register', { role: 'customer', name: 'عميل بدون رقم 2', phone: '01088880002', idRef: await up('ptCu2', 'id') }));
@@ -1281,15 +1281,11 @@ console.log('\n— الإلغاء برسوم والبلاغات والطوارئ
 
   const o = await ok('طلب جديد', call('ptCu', 'orders/create', { ...base, photos: [await up('ptCu', 'cargo')] }));
   await ok('السواق يقبل', call('drv1', 'orders/accept', { orderId: o.id }));
-  await bad('سواق ما يستخدمش الدفع التجريبي', call('drv1', 'orders/pay-test', { orderId: o.id }), 403);
-  await bad('عميل تاني ما يدفعش لطلب غيره', call('ptCu2', 'orders/pay-test', { orderId: o.id }), 403, 'forbidden');
-  FS.put('settings/pricing', { v: JSON.stringify({ testPayments: false }) });
-  await bad('الدفع التجريبي مقفول', call('ptCu', 'orders/pay-test', { orderId: o.id }), 403, 'test_payments_off');
-  FS.put('settings/pricing', { v: JSON.stringify({}) });
-  await ok('دفع تجريبي', call('ptCu', 'orders/pay-test', { orderId: o.id }));
+  await bad('عميل تاني ما يدفعش لطلب غيره', call('ptCu2', 'orders/pay', { orderId: o.id, proofRef: await up('ptCu2', 'payment'), reference: 'PT-X' }), 403, 'forbidden');
+  await ok('العميل يرفع إثبات الدفع', call('ptCu', 'orders/pay', { orderId: o.id, proofRef: await up('ptCu', 'payment'), reference: 'PT-001' }));
+  await ok('الأدمن يؤكد', call('admin1', 'admin/payment', { orderId: o.id, action: 'confirm' }));
   const row = FS.get(`orders/${o.id}`); const d = JSON.parse(row.data || '{}');
-  check('الطلب اتحجز فلوسه بعد الدفع التجريبي', (row.status ?? d.status) === 'paid' && (row.escrow_status ?? d.escrowStatus) === 'held');
-  await bad('ما ينفعش يدفع مرتين', call('ptCu', 'orders/pay-test', { orderId: o.id }), 409, 'bad_state');
+  check('الطلب اتحجز فلوسه بعد تأكيد الدفع', (row.status ?? d.status) === 'paid' && (row.escrow_status ?? d.escrowStatus) === 'held');
   const w0 = wallet('drv1').balance;
   await ok('في الطريق', call('drv1', 'orders/status', { orderId: o.id, next: 'heading_pickup' }));
   const ph = await up('drv1', 'handover');
@@ -1350,15 +1346,6 @@ console.log('\n— الإلغاء برسوم والبلاغات والطوارئ
   check('طلب أكبر من السقف مرفوض 413', big.status === 413 && (await big.json()).error === 'too_large');
   const nul = await onRequest({ request: new Request('https://x.test/api/quote', { method: 'POST', headers: { Authorization: 'Bearer ' + good }, body: 'null' }), env, params: { route: ['quote'] } });
   check('جسم null/غلط ما بيوقعش السيرفر 500', nul.status !== 500);
-
-  // 3) الدفع التجريبي fail-closed: لازم الإعداد + متغيّر ALLOW_TEST_PAYMENTS
-  FS.put('settings/pricing', { v: JSON.stringify({}) });
-  const noEnv = { ...env, ALLOW_TEST_PAYMENTS: undefined };
-  check('الإعدادات بتقول إن الدفع التجريبي غير مسموح من غير المتغيّر', (await call('cust1', 'settings', {}, noEnv)).settings.testPaymentsAllowed === false && (await call('cust1', 'settings')).settings.testPaymentsAllowed === true);
-  const o = await ok('طلب للاختبار', call('ptCu', 'orders/create', { ...base, photos: [await up('ptCu', 'cargo')] }));
-  await ok('السواق يقبل', call('drv1', 'orders/accept', { orderId: o.id }));
-  await bad('الدفع التجريبي مقفول من غير ALLOW_TEST_PAYMENTS', call('ptCu', 'orders/pay-test', { orderId: o.id }, noEnv), 403, 'test_payments_off');
-  await ok('نلغي الطلب', call('ptCu', 'orders/cancel', { orderId: o.id }));
 
   // 4) حدّ محاولات كود التحقق بخطوتين
   const env2 = { ...env, API_RATE_DISABLED: '0' };

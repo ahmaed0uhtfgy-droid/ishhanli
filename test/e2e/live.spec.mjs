@@ -95,7 +95,7 @@ test.describe('الأدمن', () => {
     const at = await tokenOf(request, 'uid-admin', 'admin@e2e.test');
     expect((await o.api('admin/order-assign', { orderId: o.id, driverId: d.uid, note: 'اتفقنا بالتليفون' }, at)).http).toBe(200);
     const proof = (await o.api('files/upload', { kind: 'payment', data: JPEG }, o.token)).ref;
-    expect((await o.api('orders/pay', { orderId: o.id, proofRef: proof, reference: '12345' }, o.token)).http).toBe(200);
+    expect((await o.api('orders/pay', { orderId: o.id, proofRef: proof, reference: `ADV${run}` }, o.token)).http).toBe(200);
     expect((await o.api('admin/payment', { orderId: o.id, action: 'confirm' }, at)).http).toBe(200);
     await login(page, 'admin@e2e.test', 'Admin#12345');
     await page.goto(`/#/order/${o.id}`);

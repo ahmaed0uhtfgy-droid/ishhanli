@@ -21,7 +21,7 @@ const delivered = async (o, c, d) => {
 };
 
 beforeAll(async () => {
-  h = await boot({ ALLOW_TEST_PAYMENTS: '1' });
+  h = await boot();
   h.FS.put('settings/pricing', { v: JSON.stringify({ dcEnabled: false, offersEnabled: true, minPrice: 0, offerMinPct: 50, offerMaxPct: 200, jobsRadiusKm: 0, samePickupMax: 0, dispatchRadiusKm: 15, vehiclePricing: Object.fromEntries(['pickup', 'half_ton', 'jumbo', 'truck'].map((k) => [k, { base: 0, perKm: 0, minPrice: 0, kmFee: 0 }])) }) });
   h.user('admin1', { role: 'admin' });
 });

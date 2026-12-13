@@ -18,9 +18,9 @@ const headersFor = (p) => { const out = {}; for (const r of HEADER_RULES) { cons
 const GZ = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.txt', '.xml', '.webmanifest']);
 
 export async function startServer(port = Number(process.env.PORT) || 4173) {
-  const h = await boot({ ALLOW_TEST_PAYMENTS: '1' });
+  const h = await boot();
   // إعدادات الاختبار: ضمان (escrow) بدل الدفع المباشر عشان مسار الدفع كامل يتجرّب، وتسجيل العميل تلقائي
-  h.FS.put('settings/pricing', { v: JSON.stringify({ dcEnabled: false, autoApproveCustomers: true, testPayments: true, vehiclePricing: Object.fromEntries(['pickup', 'half_ton', 'jumbo', 'truck'].map((k) => [k, { base: 0, perKm: 0, minPrice: 0, kmFee: 0 }])) }) });
+  h.FS.put('settings/pricing', { v: JSON.stringify({ dcEnabled: false, autoApproveCustomers: true, vehiclePricing: Object.fromEntries(['pickup', 'half_ton', 'jumbo', 'truck'].map((k) => [k, { base: 0, perKm: 0, minPrice: 0, kmFee: 0 }])) }) });
   const accounts = new Map(); // email -> { uid, password }
   const addAccount = (email, password, uid) => accounts.set(email.toLowerCase(), { uid, password });
   h.user('uid-admin', { role: 'admin', name: 'Admin E2E', phone: '01000000001' }); addAccount('admin@e2e.test', 'Admin#12345', 'uid-admin');

@@ -8,7 +8,7 @@ let h;
 const up = async (u, kind) => (await h.call(u, 'files/upload', { kind, data: JPEG })).ref;
 
 beforeAll(async () => {
-  h = await boot({ ALLOW_TEST_PAYMENTS: '1' });
+  h = await boot();
   h.FS.put('settings/pricing', { v: JSON.stringify({ dcEnabled: false, jobsRadiusKm: 0, samePickupMax: 0, vehiclePricing: Object.fromEntries(['pickup', 'half_ton', 'jumbo', 'truck'].map((k) => [k, { base: 0, perKm: 0, minPrice: 0, kmFee: 0 }])) }) });
   h.user('admin1', { role: 'admin' }); h.user('cust1', { role: 'customer' }); h.user('drv1', { role: 'driver', vehicle_type: 'pickup' });
 });

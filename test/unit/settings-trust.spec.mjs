@@ -28,7 +28,7 @@ describe('sanitizeSettings', () => {
     const b = base(); b.company = { name: 'x'.repeat(500), about: 'y'.repeat(2000) }; b.__proto__x = 1; b.isAdmin = true;
     const r = sanitizeSettings(b); expect(r.company.name.length).toBe(160); expect(r.company.about.length).toBe(800); expect('isAdmin' in r).toBe(false);
   });
-  it('الأعلام المنطقية تقبل true فقط (لا "true" نصية)', () => { const b = base(); b.testPayments = 'true'; b.dcEnabled = 1; const r = sanitizeSettings(b); expect(r.testPayments).toBe(false); expect(r.dcEnabled).toBe(false); });
+  it('الأعلام المنطقية تقبل true فقط (لا "true" نصية)', () => { const b = base(); b.autoApproveCustomers = 'true'; b.dcEnabled = 1; const r = sanitizeSettings(b); expect(r.autoApproveCustomers).toBe(false); expect(r.dcEnabled).toBe(false); });
   it('codBlockScope يقبل all أو cod فقط', () => { const b = base(); b.codBlockScope = 'evil'; expect(sanitizeSettings(b).codBlockScope).toBe('cod'); });
 });
 

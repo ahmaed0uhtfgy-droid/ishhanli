@@ -94,9 +94,11 @@ test('صفحة طلب جديد: الخريطة (Leaflet المستضاف عند�
 });
 
 test('صفحة طلب جديد: لو ملف الخريطة فشل تعرض رسالة وزر إعادة المحاولة بدل ما تقع', async ({ page }) => {
-  await page.route('**/vendor/leaflet-1.9.4/leaflet.js', (r) => r.abort());
+  await page.route('**/vendor/leaflet-1.9.4/leaflet.js*', (r) => r.abort()); // * عشان ?v= في آخر الرابط
   await registerAndOpenNewOrder(page, 'orderfail');
-  await expect(page.locator('body')).toContainText('إعادة المحاولة', { timeout: 15000 });
+  // الخريطة اختيارية في «طلب جديد»: بتظهر رسالة وزرار «موقعي» بدل الخريطة والطلب يكمل عادي
+  await expect(page.locator('body')).toContainText('الخريطة مش متاحة دلوقتي', { timeout: 15000 });
+  await expect(page.locator('#gpsBtn')).toBeVisible();
 });
 
 test('مفيش تمرير أفقي في الرئيسية وصفحة الدخول (تجاوب)', async ({ page }) => {
