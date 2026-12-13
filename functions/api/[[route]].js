@@ -146,6 +146,15 @@ const sha256hex = async (s) => [...new Uint8Array(await crypto.subtle.digest('SH
 const dayKey = (t) => new Date(t + 2 * 3600e3).toISOString().slice(0, 10); // يوم بتوقيت مصر (تقريباً)
 
 // ---------- المستخدم الحالي ----------
+/** أدمن من غير جلسة تحقق بخطوتين سارية؟ بيرجّع كود الرفض، وإلا null.
+ *  REQUIRE_ADMIN_2FA=1 (متغيّر Cloudflare): الأدمن لازم يفعّل التحقق بخطوتين قبل أي صلاحية إدارة. */
+async function tfaLock(c, r) {
+  if (r?.role !== 'admin') return null;
+  if (!r.totp_enabled) return c.env.REQUIRE_ADMIN_2FA === '1' ? 'totp_setup_required' : null;
+  const tk = tfaToken(c.request?.headers?.get('x-2fa'));
+  const s = tk ? await F.get(c.env, `admin_2fa/${tk}`) : null;
+  return !s || s.uid !== c.uid || Number(s.exp || 0) < now() ? 'totp_required' : null;
+}
 async function need(c, roles, opts = {}) {
   const r = await F.get(c.env, `users/${c.uid}`);
   if (!r) throw new HttpError(403, 'no_profile');
@@ -153,14 +162,9 @@ async function need(c, roles, opts = {}) {
   const asCustomer = r.role === 'admin' && roles.includes('customer') && !roles.includes('admin');
   if (!roles.includes(r.role) && !asCustomer) throw new HttpError(403, 'forbidden');
   if (r.status !== 'active' && r.role !== 'admin') throw new HttpError(403, 'account_not_active'); // الأدمن مستثنى زي viewer() — الدور بيحمي المسارات
-  // التحقق بخطوتين للأدمن: لو مفعّل، لازم جلسة 2FA سارية (ما عدا شاشات الإعداد نفسها، واستخدامه كعميل)
-  // REQUIRE_ADMIN_2FA=1 (متغيّر Cloudflare): الأدمن من غير تحقق بخطوتين مايقدرش يستخدم لوحة الإدارة لحد ما يفعّله (مسارات إعداد الـ2FA نفسها مستثناة)
-  if (!opts.skip2fa && !asCustomer && r.role === 'admin' && !r.totp_enabled && c.env.REQUIRE_ADMIN_2FA === '1') throw new HttpError(403, 'totp_setup_required');
-  if (!opts.skip2fa && !asCustomer && r.role === 'admin' && r.totp_enabled) {
-    const tk = tfaToken(c.request?.headers?.get('x-2fa'));
-    const s = tk ? await F.get(c.env, `admin_2fa/${tk}`) : null;
-    if (!s || s.uid !== c.uid || Number(s.exp || 0) < now()) throw new HttpError(403, 'totp_required');
-  }
+  // التحقق بخطوتين للأدمن (ما عدا شاشات الإعداد نفسها، واستخدامه كعميل)
+  const lock = !opts.skip2fa && !asCustomer ? await tfaLock(c, r) : null;
+  if (lock) throw new HttpError(403, lock);
   return userOut(r);
 }
 // حدّ محاولات التحقق بخطوتين (كود 6 أرقام): 8 محاولات كل 10 دقايق للمستخدم — بدونها التخمين محدود بالحد العام بس
@@ -179,10 +183,11 @@ async function totpUse(env, u, code) {
 }
 async function needCompany(c) { const u = await need(c, ['driver']); if (u.accountType !== 'company') throw new HttpError(403, 'company_only'); return u; }
 async function viewer(c) { // أي مستخدم مفعّل (أو أدمن) للقراءة
-  const u = userOut(await F.get(c.env, `users/${c.uid}`));
+  const r = await F.get(c.env, `users/${c.uid}`), u = userOut(r);
   if (!u) throw new HttpError(403, 'no_profile');
   if (u.status !== 'active' && u.role !== 'admin') throw new HttpError(403, 'account_not_active');
-  return u;
+  const lock = await tfaLock(c, r); // أدمن من غير 2FA: يتعامل كعميل (بياناته هو بس)
+  return lock ? { ...u, role: 'customer', tfaLock: lock } : u;
 }
 
 const REPORT_REASONS = ['abuse', 'harassment', 'unsafe', 'fraud', 'no_show', 'other'];
@@ -465,7 +470,7 @@ const ROUTES = {
     }
     return { stamp: Object.fromEntries(STAMP_KINDS.map((k) => [k, r?.[k] || 0])) };
   },
-  async settings({ env }) { return { settings: { ...(await loadSettings(env)), testPaymentsAllowed: env.ALLOW_TEST_PAYMENTS === '1', deliveryCodeAvailable: !!env.DELIVERY_CODE_SECRET } }; }, // الدفع التجريبي لازم يتفعّل كمان من متغيّر Cloudflare (fail-closed)
+  async settings({ env }) { return { settings: { ...(await loadSettings(env)), deliveryCodeAvailable: !!env.DELIVERY_CODE_SECRET } }; },
   async me({ env, uid }) {
     const r = await F.get(env, `users/${uid}`);
     const profile = userOut(r) || null;
@@ -584,7 +589,9 @@ const ROUTES = {
 
   // ---------- الملفات ----------
   async 'files/upload'(c) {
-    const profile = userOut(await F.get(c.env, `users/${c.uid}`));
+    const r = await F.get(c.env, `users/${c.uid}`);
+    let profile = userOut(r);
+    if (await tfaLock(c, r)) profile = { ...profile, role: 'customer' };
     return { ref: await saveFile(c.env, c.uid, profile, c.body.kind, c.body.data) };
   },
 
@@ -639,6 +646,7 @@ const ROUTES = {
   // ---------- الطلبات: قراءة ----------
   async 'orders/list'(c) {
     const u = await viewer(c);
+    if (u.tfaLock && c.body.scope !== 'mine') throw new HttpError(403, u.tfaLock);
     bg(c, sweepExpired(c.env)); // إنهاء الطلبات المدفوعة مقدماً اللي ماحدش قبلها (واسترجاعها)
     let rows;
     const cap = (await loadSettings(c.env)).ordersListLimit; // من الأدمن (الإعدادات)
@@ -704,7 +712,7 @@ const ROUTES = {
       if (o.scheduledAt < now() - st_.prepaidGraceMin * 60000 && (await expireOrder(c.env, o).catch(() => false))) o = await loadOrder(c.env, o.id);
     }
     const allowed = u.role === 'admin' || o.customerId === c.uid || o.driverId === c.uid || (u.role === 'driver' && o.status === 'open');
-    if (!allowed) throw new HttpError(403, 'forbidden');
+    if (!allowed) throw new HttpError(403, u.tfaLock || 'forbidden');
     let location = null;
     if (ACTIVE.includes(o.status) && u.role !== 'driver') {
       const l = await F.get(c.env, `live_locations/${o.id}`);
@@ -923,6 +931,7 @@ const ROUTES = {
     if (!d || d.role !== 'driver' || d.status !== 'active') throw new HttpError(409, 'driver_unavailable');
     if (await cfBlockedNow(c.env, d.uid, d, await loadSettings(c.env))) throw new HttpError(409, 'driver_unavailable'); // شركة وصلت لحد رسوم الشركات بعد ما بعتت عرضها
     if (s0Block(await loadSettings(c.env), d)) throw new HttpError(409, 'driver_unavailable'); // السواق اتوقف (عمولة غير مسدّدة) بعد ما بعت عرضه: العميل يختار عرض غيره
+    await codGate(c.env, d.uid, await loadSettings(c.env), o).catch((e) => { throw e instanceof HttpError ? new HttpError(409, 'driver_unavailable') : e; }); // اتأخر في سداد الدفع عند الاستلام بعد ما بعت عرضه
     const slot = await driverSlot(c.env, d.uid, await loadSettings(c.env), o.id); // السواق مشغول بطلب تاني؟ العميل يختار عرض غيره
     const others = (await F.query(c.env, 'offers', { eq: { order_id: o.id }, limit: 100 })).filter((r) => r.status === 'pending' && r._id !== f._id);
     const amountDue = Math.max(0, f.price - Math.min(o.discount || 0, f.price)); // لو فيه كوبون: الخصم يفضل مطبّق على السعر المتفق عليه
@@ -1042,26 +1051,6 @@ const ROUTES = {
     return { ok: true };
   },
 
-  // وضع الدفع التجريبي: بيتخطى الدفع الحقيقي بس بيعدّي بنفس مسار الضمان (escrow محجوز → تسليم → العميل يأكد → تحويل للسواق ناقص العمولة).
-  // الأدمن يقفله من الإعدادات. بوابة دفع حقيقية بعدين تستخدم نفس نقطة الدخول دي بعد تأكيد الدفع من البوابة.
-  async 'orders/pay-test'(c) {
-    await need(c, ['customer']);
-    const s = await loadSettings(c.env);
-    if (!s.testPayments || c.env.ALLOW_TEST_PAYMENTS !== '1') throw new HttpError(403, 'test_payments_off'); // مقفول إلا لو الإعداد شغّال + المتغيّر ALLOW_TEST_PAYMENTS=1 على Cloudflare
-    const o = await loadOrder(c.env, docId(c.body.orderId));
-    if (o.customerId !== c.uid) throw new HttpError(403, 'forbidden');
-    if (o.status !== (o.payMode === 'before' ? 'awaiting_payment' : 'accepted')) throw new HttpError(409, 'bad_state');
-    const pre = o.payMode === 'before', status = pre ? 'open' : 'paid', url = `/#/order/${o.id}`;
-    await F.run(c.env, orderUpdate(c.env, o, { status, escrowStatus: 'held', paidAt: now(), paymentMethod: 'test', paymentConfirmedBy: 'test_mode' }, L(status, c.uid, { note: 'test_payment' })));
-    if (pre) {
-      bg(c, notify(c.env, [o.customerId], 'prepaid_open', { no: orderNo(o.id) }, { url }));
-      bg(c, dispatchNewOrder(c.env, { id: o.id, service: o.service, size: o.size, vehicleClass: o.vehicleClass, passengers: o.passengers, pickup: o.pickup, dropoff: o.dropoff, price: o.price }, s));
-    } else {
-      bg(c, notify(c.env, [o.driverId], 'paid_driver', { no: orderNo(o.id) }, { url }));
-      bg(c, notify(c.env, [o.customerId], 'paid_customer', { no: orderNo(o.id) }, { url }));
-    }
-    return { ok: true };
-  },
 
   // ---------- السواق يغيّر حالة التنفيذ (صورة + فحص GPS) ----------
   async 'orders/status'(c) {
@@ -2220,7 +2209,7 @@ const ROUTES = {
   async 'admin/dispute-refund'(c) { // الأدمن يأكد إنه رد المبلغ للعميل يدوياً (InstaPay)
     const admin = await need(c, ['admin']);
     const d = await F.get(c.env, `disputes/${docId(c.body.id)}`);
-    if (!d || d.status !== 'resolved') throw new HttpError(409, 'bad_state');
+    if (!d || d.status !== 'resolved' || d.refund_paid) throw new HttpError(409, 'bad_state');
     await F.run(c.env, [F.patch(`disputes/${d.id}`, { refund_paid: true, refund_paid_at: now() }, d._ut), auditLog(admin, 'dispute.refund_paid', { targetType: 'dispute', targetId: d.id, meta: { orderId: d.order_id, amount: d.customer_refund } })]);
     try { const o = await loadOrder(c.env, d.order_id); bg(c, notify(c.env, [o.customerId], 'dispute_refund_paid', { no: orderNo(o.id), amount: d.customer_refund }, { url: `/#/order/${o.id}` })); } catch { /* الطلب مش موجود: مفيش حد نبلّغه */ }
     return { ok: true };
@@ -2337,7 +2326,7 @@ const ROUTES = {
   async 'chat/list'(c) {
     const u = await viewer(c);
     const o = await loadOrder(c.env, docId(c.body.orderId));
-    if (!(o.customerId === c.uid || o.driverId === c.uid || u.role === 'admin')) throw new HttpError(403, 'forbidden');
+    if (!(o.customerId === c.uid || o.driverId === c.uid || u.role === 'admin')) throw new HttpError(403, u.tfaLock || 'forbidden');
     if (!o.driverId) throw new HttpError(409, 'chat_closed');
     const rows = await F.query(c.env, `orders/${o.id}/messages`, { range: [['seq', '>', Math.max(0, Math.floor(Number(c.body.after) || 0))]], order: ['seq', 'asc'], limit: 200 });
     return { open: CHAT_OPEN.includes(o.status), messages: rows.map((m) => ({ seq: m.seq, id: m.id, mine: m.sender_id === c.uid, from: m.sender_id === o.customerId ? 'customer' : m.sender_id === o.driverId ? 'driver' : 'admin', body: m.body, at: m.created_at })) };
@@ -3082,8 +3071,10 @@ export async function onRequest({ request, env, params, waitUntil }) {
       else await rateTake(env, 'api', token.uid, 60000, max, 'too_many_requests');
     }
     if (isFileGet) {
-      const role = (await F.get(env, `users/${token.uid}`))?.role;
-      const res = await readFile(env, { uid: token.uid, role }, route.slice(6));
+      const r = await F.get(env, `users/${token.uid}`);
+      const lock = await tfaLock({ env, uid: token.uid, request }, r);
+      const res = await readFile(env, { uid: token.uid, role: lock ? 'customer' : r?.role }, route.slice(6))
+        .catch((e) => { throw lock && e.status === 403 ? new HttpError(403, lock) : e; });
       bg2(flushMetrics(env));
       return res;
     }

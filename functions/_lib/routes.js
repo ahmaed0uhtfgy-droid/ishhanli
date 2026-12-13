@@ -6,7 +6,6 @@ import { LP_ORIGIN } from '../../public/js/landing-content.js';
 import { esc } from './landing.js';
 
 export const CONTENT_LASTMOD = '2026-11-16'; // آخر تاريخ اتغيّر فيه محتوى الصفحات الثابتة (بيتحدّث يدوي مع أي تعديل محتوى)
-export const HUBS = ['cairo', 'alex']; // كل الأزواج اللي فيها القاهرة أو الإسكندرية = 35 صفحة (صفحة واحدة لكل زوج، بتغطي الاتجاهين)
 const VEH = { pickup: 'ربع نقل', half_ton: 'نص نقل', jumbo: 'جامبو', truck: 'نقل ثقيل' };
 const slugOf = (k) => CITIES[k][1].toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 export const routeSlug = (a, b) => `${slugOf(a)}-to-${slugOf(b)}`;

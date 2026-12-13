@@ -2,7 +2,6 @@
 // الخصوصية أولاً: بنعرض بيانات آمنة بس (اسم مختصر، نوع العربية، مستوى الثقة، تقييم مجمّع، عدد الرحلات).
 // ممنوع تماماً: الموبايل، الإيميل، الرقم القومي، المستندات، العناوين. والتفعيل بيد الأدمن (settings.publicProfiles).
 import { F } from './db.js';
-import { loadSettings } from './logic.js';
 import { trustOf } from './trust.js';
 
 const AR_VEHICLE = { car: 'سيارة ملاكي', van: 'فان', microbus: 'ميكروباص', minibus: 'ميني باص', pickup: 'ربع نقل', half_ton: 'نص نقل', truck: 'نقل ثقيل' };
@@ -124,6 +123,3 @@ export function driversIndexPage(drivers, origin) {
   const jsonld = { '@context': 'https://schema.org', '@type': 'ItemList', name: title, itemListElement: drivers.map((d, i) => ({ '@type': 'ListItem', position: i + 1, url: `${origin}/drivers/${d.id}`, name: d.name })) };
   return html(page({ title, desc, canonical: `${origin}/drivers`, origin, body, jsonld }));
 }
-
-/** مثال: هل الصفحات العامة مفعّلة؟ */
-export async function publicProfilesOn(env) { return (await loadSettings(env)).publicProfiles; }
