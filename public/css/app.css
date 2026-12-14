@@ -151,8 +151,6 @@ th { background: var(--mist); font-weight: 600; white-space: nowrap; } tr:last-c
 .hero .wrap { display: grid; grid-template-columns: 1.15fr .85fr; gap: 2rem; align-items: center; } @media (max-width: 860px) { .hero .wrap { grid-template-columns: 1fr; } }
 .hero h1 { color: #fff; margin-bottom: .6em; } .hero p { color: #D9D2C0; font-size: 1.1rem; } .hero .cta { display: flex; gap: .75rem; flex-wrap: wrap; margin-top: 1.5rem; }
 .hero .btn.ghost { --fg: #fff; border-color: #4a626c; }
-.road-art { width: 100%; height: auto; } .road-art .dash { stroke-dasharray: 14 12; animation: drive 1.6s linear infinite; }
-@keyframes drive { to { stroke-dashoffset: -26; } }
 .formula { background: var(--line); color: var(--asphalt); padding: 1rem 1.4rem; font: 600 1.05rem var(--font-display); border-radius: 8px; display: inline-block; margin-block: 1rem; }
 section.block { padding-block: clamp(2rem, 5vw, 3.5rem); } section.block.alt { background: var(--paper); }
 .flow { list-style: none; padding: 0; margin: 1.5rem 0 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.25rem; counter-reset: s; } @media (max-width: 760px) { .flow { grid-template-columns: 1fr; } }
@@ -257,7 +255,6 @@ details.card > summary { cursor: pointer; list-style: none; } details.card > sum
 .steps-bar .on { color: var(--ink); font-weight: 600; } .steps-bar .on::before { background: var(--line); } .steps-bar .done::before { background: var(--nile); }
 
 /* ---------- تقدير السعر للزوار ---------- */
-.est-section .est { margin-block: -2rem 2rem; position: relative; z-index: 2; box-shadow: 0 18px 40px -22px rgba(15, 46, 58, .5); }
 .est-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: .8rem; } @media (max-width: 760px) { .est-grid { grid-template-columns: 1fr 1fr; } }
 .est-res { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; border-top: 1.5px dashed var(--rule); padding-top: 1rem; }
 .est-price { font: 700 2rem/1.1 var(--font-display, inherit); }
@@ -498,8 +495,6 @@ footer.site::before { content: ''; position: absolute; inset: 0 0 auto 0; height
 .gnav a:hover { border-color: var(--ink); } .gnav a.on { background: var(--asphalt); border-color: var(--asphalt); color: #fff; }
 .gnav .dot, .qa .dot { background: var(--brick-btn); color: #fff; border-radius: 99px; font-size: .72rem; line-height: 1.4; padding: 0 .45rem; position: absolute; top: -6px; inset-inline-end: -4px; }
 .qa { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .7rem; }
-.qa-i { position: relative; display: flex; flex-direction: column; gap: .2rem; padding: .9rem 1rem; background: var(--paper); border-radius: 14px; box-shadow: var(--shadow); color: var(--ink); text-decoration: none; border: 1.5px solid transparent; }
-.qa-i:hover { border-color: var(--line); } .qa-i .ic { color: var(--line-deep); width: 26px; height: 26px; } .qa-i small { color: var(--slate); }
 .pchips { display: flex; gap: .5rem; flex-wrap: wrap; }
 .pchip { display: inline-flex; align-items: center; gap: .5rem; min-height: 40px; padding: .3rem .9rem; border-radius: 999px; border: 1.5px solid var(--rule); background: var(--paper); color: var(--ink); font: 600 .9rem var(--font-body); cursor: pointer; }
 .pchip b { font-variant-numeric: tabular-nums; background: var(--line-soft); color: var(--ink); border-radius: 99px; padding: 0 .5rem; font-size: .8rem; }
@@ -570,6 +565,7 @@ a.kpi:hover { border-color: var(--line); transform: translateY(-2px); transition
 /* ---------- تثبيت كتطبيق ---------- */
 .linklike { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
 .install-bar { position: fixed; inset-inline: .75rem; bottom: .75rem; z-index: 1500; display: flex; align-items: center; gap: .75rem; background: var(--asphalt); color: var(--paper); border-radius: 14px; padding: .7rem .9rem; box-shadow: 0 8px 28px rgba(0,0,0,.28); }
+body:has(.user-pop) .install-bar { display: none; } /* عشان شريط التثبيت ما يغطيش زرار الخروج في قايمة الحساب */
 .install-bar + .push-bar, .push-bar + .install-bar { bottom: 4.9rem; } /* لو الاتنين ظاهرين: التاني يترفع فوق الأول */
 .install-x { background: none; border: 0; color: inherit; font-size: 1.5rem; line-height: 1; cursor: pointer; padding: 0 .25rem; }
 .install-steps { padding-inline-start: 1.3rem; display: grid; gap: .6rem; line-height: 1.8; }

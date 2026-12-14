@@ -23,7 +23,7 @@ const ROWS = [
   ['nav.available', 'الطلبات المتاحة', 'Available jobs'], ['nav.jobs', 'شغلي', 'My jobs'], ['nav.wallet', 'المحفظة', 'Wallet'], ['nav.admin', 'لوحة التحكم', 'Dashboard'], ['nav.account', 'حسابي', 'My account'],
 
   // ---------- الصفحة الرئيسية ----------
-  ['landing.ctaCustomer', 'اطلب نقل دلوقتي', 'Request a shipment'], ['landing.ctaDriver', 'اشتغل كسواق', 'Drive with us'],
+  ['landing.ctaCustomer', 'اطلب نقل دلوقتي', 'Request a shipment'], 
   ['landing.formula', 'السعر = سعر الكيلومتر × المسافة × معامل نوع الحمولة × معامل الحجم', 'Price = per-km rate × distance × cargo-type factor × size factor'],
 
   // ---------- الحساب ----------
@@ -79,19 +79,13 @@ const ROWS = [
   ['map.navPickup', 'افتح الاستلام في خرائط جوجل', 'Open pickup in Google Maps'],
   ['map.navDropoff', 'افتح التسليم في خرائط جوجل', 'Open drop-off in Google Maps'],
   ['map.driverLeft', 'باقي حوالي {km} كم على الوجهة', 'About {km} km left to the destination'],
-  ['order.payTest', 'ادفع (تجريبي) وكمّل', 'Pay (test) and continue'],
-  ['order.payTestDone', 'تم الدفع التجريبي — المبلغ محجوز لحد التسليم.', 'Test payment done — the amount is held until delivery.'],
-  ['order.testBanner', 'وضع تجريبي: تقدر تتخطى الدفع الحقيقي. المبلغ بيتحجز زي الدفع الفعلي، ولما تأكد الاستلام بيتحوّل للسواق ناقص العمولة.', 'Test mode: you can skip the real payment. The amount is held like a real payment, and once you confirm receipt it goes to the driver minus the commission.'],
   ['order.payMethod', 'طريقة الدفع', 'Payment method'],
-  ['order.testPay', 'تجريبي', 'Test'],
   
-  ['err.test_payments_off', 'وضع الدفع التجريبي مقفول.', 'Test payment mode is off.'],
 
   ['auth.roleCompany', 'شركة شحن', 'Shipping company'],
   ['auth.roleCompanyHint', 'عندي شركة وأسطول عربيات', 'I run a company with a fleet'],
   ['auth.asCompany', 'أسجّل كشركة شحن', 'Register as a shipping company'],
   ['auth.companyName', 'اسم الشركة', 'Company name'],
-  ['auth.commercialReg', 'صورة السجل التجاري', 'Commercial register photo'],
   ['auth.fleetSize', 'عدد المركبات عندك', 'Number of vehicles you have'],
   ['auth.selfieId', 'سيلفي وانت ماسك بطاقتك', 'Selfie holding your ID'],
   ['auth.officialDoc', 'سجل تجاري أو بطاقة ضريبية', 'Commercial register or tax card'],
@@ -174,7 +168,7 @@ const ROWS = [
   ['coupon.label', 'كود الخصم (اختياري)', 'Discount code (optional)'], ['coupon.placeholder', 'مثال: SAVE10', 'e.g. SAVE10'],
   ['coupon.applied', 'خصم', 'Discount'], ['coupon.due', 'المبلغ المطلوب', 'Amount due'], ['coupon.discount', 'الخصم', 'Discount'],
   ['new.needPhoto', 'ضيف صورة واحدة على الأقل للحمولة.', 'Add at least one cargo photo.'], ['new.needWeight', 'اكتب الوزن التقريبي.', 'Enter the approximate weight.'],
-  ['new.submit', 'أرسل الطلب', 'Submit request'], ['new.created', 'تم إنشاء الطلب', 'Request created'],
+  ['new.submit', 'أرسل الطلب', 'Submit request'], ['new.created', 'تم إنشاء الطلب', 'Request created'], 
 
   // ---------- تفاصيل الطلب ----------
   ['order.title', 'طلب', 'Order'], ['order.pickup', 'الاستلام', 'Pickup'], ['order.dropoff', 'التسليم', 'Drop-off'], ['order.category', 'نوع الحمولة', 'Cargo type'], ['order.size', 'نوع العربية', 'Vehicle type'],
@@ -234,7 +228,7 @@ const ROWS = [
   ['tx.earning', 'أرباح رحلة', 'Trip earnings'], ['tx.dispute_earning', 'أرباح بعد نزاع', 'Earnings after dispute'], ['tx.withdrawal', 'سحب', 'Withdrawal'], ['tx.withdrawal_refund', 'استرجاع طلب سحب', 'Withdrawal refunded'],
   ['wallet.weekly', 'التقرير الأسبوعي', 'Weekly report'], ['wallet.weeklyNote', 'آخر 8 أسابيع (الأسبوع يبدأ من الاثنين).', 'Last 8 weeks (weeks start on Monday).'],
   ['wallet.week', 'الأسبوع', 'Week'], ['wallet.weeklyTrips', 'الرحلات', 'Trips'], ['wallet.weeklyGross', 'إجمالي الرحلات', 'Trip gross'],
-  ['wallet.weeklyCommission', 'عمولة المنصة', 'Platform commission'], ['wallet.weeklyEarned', 'الصافي المكتسب', 'Net earned'], ['wallet.weeklyWithdrawn', 'المسحوب', 'Withdrawn'],
+  ['wallet.weeklyEarned', 'الصافي المكتسب', 'Net earned'], ['wallet.weeklyWithdrawn', 'المسحوب', 'Withdrawn'],
   ['wallet.weeklyNet', 'الصافي', 'Net'], ['wallet.weeklyPrint', 'طباعة التقرير', 'Print report'], ['wallet.weeklyEmpty', 'مفيش حركات مسجّلة لحد الآن.', 'No recorded activity yet.'],
   ['receipt.title', 'إيصال الرحلة', 'Trip receipt'], ['receipt.subtitle', 'إيصال إلكتروني للرحلة', 'Electronic trip receipt'],
   ['receipt.print', 'طباعة / حفظ PDF', 'Print / Save as PDF'], ['receipt.trip', 'تفاصيل الرحلة', 'Trip details'],
@@ -278,7 +272,7 @@ const ROWS = [
   ['offer.offersOnly', 'العميل اختار يستقبل عروض أسعار فقط. اقترح سعرك.', 'The customer chose to receive price offers only. Propose your price.'],
   ['offer.list', 'عروض السواقين', 'Driver offers'], ['offer.accept', 'قبول العرض', 'Accept offer'], ['offer.reject', 'رفض', 'Reject'], ['offer.count', 'عروض', 'offers'],
   ['offer.sent', 'تم إرسال العرض', 'Offer sent'], ['offer.withdrawn', 'تم سحب العرض', 'Offer withdrawn'], ['offer.acceptedToast', 'تم قبول العرض — ادفع لتأكيد الحجز', 'Offer accepted — pay to confirm the booking'],
-  ['offer.suggested', 'السعر المقترح', 'Suggested price'], ['offer.range', 'المسموح', 'Allowed'],
+  ['offer.range', 'المسموح', 'Allowed'],
   ['order.acceptAt', 'قبول بالسعر المقترح ({price})', 'Accept at the suggested price ({price})'], ['order.priceNegotiated', 'سعر متفق عليه بعرض السواق', 'agreed via driver offer'],
   ['new.offersOnly', 'عايز أستقبل عروض أسعار من السواقين (بدل القبول الفوري)', 'I want to receive price offers from drivers (instead of instant acceptance)'],
   ['new.offersHint', 'السعر المعروض اقتراحي. السواق يقدر يقترح سعر مختلف وإنت تختار الأنسب.', 'The shown price is a suggestion. Drivers can propose a different price and you choose the best one.'],
@@ -641,7 +635,6 @@ const ROWS = [
   ['cf.hint', 'كل طلب بتقبلوه بيتضاف للعدّاد، والطلب الملغي بيتشال منه. لما العدّاد يوصل للحد بتتوقفوا عن قبول طلبات جديدة لحد ما تسدّدوا الرسم، وبعد تأكيد الإدارة العدّاد بيتصفّر.', 'Every order you accept is added to the counter; cancelled orders are removed. When the counter reaches the limit you stop accepting new orders until you pay the fee; after the admin confirms, the counter resets.'],
   ['cf.blockedMsg', 'وصل عدّاد الدورة للحد. سدّدوا الرسم وابعتوا إثبات التحويل عشان ترجعوا تقبلوا طلبات.', 'The cycle counter reached the limit. Pay the fee and send the transfer proof to accept orders again.'],
   ['cf.active', 'الحساب شغّال ويقبل طلبات.', 'The account is active and accepting orders.'],
-  ['cf.off', 'رسوم الشركات مقفولة حالياً.', 'Company fees are currently off.'],
   ['fees.active', 'حسابك شغّال وبتقدر تاخد طلبات.', 'Your account is active and can accept orders.'],
   ['fees.off', 'مفيش رسوم منصة دلوقتي.', 'There are no platform fees right now.'],
   ['fees.blockedShort', 'اتوقفت عن قبول طلبات جديدة لحد ما تسدّد {due} وتبعت إثبات التحويل.', 'You are paused from new orders until you pay {due} and send the transfer proof.'],
@@ -664,7 +657,6 @@ const ROWS = [
   ['dc.title', 'عمولة المنصة', 'Platform commission'],
   ['dc.hint', 'العميل بيدفعلك مباشرة، وبتسدّد للمنصة {pct}% من مكسبك. لما إجمالي مكسبك غير المسدَّد يوصل {limit} جنيه بتتوقف عن قبول طلبات جديدة لحد ما تسدّد.', 'Customers pay you directly and you pay the platform {pct}% of your earnings. Once your unpaid earnings reach {limit} EGP you can’t accept new orders until you pay.'],
   ['dc.gross', 'مكسبك غير المسدَّد', 'Your unpaid earnings'],
-  ['dc.due', 'العمولة المستحقة', 'Commission due'],
   ['dc.limit', 'حد الإيقاف', 'Pause limit'],
   ['dc.blockedTitle', 'حسابك متوقف عن قبول طلبات جديدة', 'Your account is paused from new orders'],
   ['dc.blockedMsg', 'سدّد العمولة المستحقة وابعت صورة التحويل. بعد ما الإدارة تأكّدها بترجع تقبل طلبات تاني. الطلبات الشغّالة بتكمّل عادي.', 'Pay the commission due and send the transfer proof. After the admin confirms it you can accept orders again. Active jobs continue normally.'],
@@ -672,7 +664,6 @@ const ROWS = [
   ['dc.payTitle', 'سدّد العمولة', 'Pay the commission'],
   ['dc.payAmount', 'المبلغ المطلوب تحويله', 'Amount to transfer'],
   ['dc.method', 'طريقة السداد', 'Payment method'],
-  ['dc.payTo', 'حوّل على', 'Transfer to'],
   ['dc.proof', 'صورة التحويل', 'Transfer screenshot'],
   ['dc.ref', 'رقم العملية / المرجع', 'Transaction / reference number'],
   ['dc.send', 'إرسال للمراجعة', 'Send for review'],

@@ -216,7 +216,7 @@ function people(kind) {
       const base = visible(), cnt = (s) => base.filter((u) => u.status === s).length, rows = base.filter((u) => !status || u.status === status);
       render($('#chips', body), html`${chip('status', '', !status, t('admin.p.all'), base.length)}${PEOPLE_STATUS.filter((st) => st === 'pending' || st === 'active' || cnt(st) || status === st).map((st) => chip('status', st, status === st, t('status.' + st), cnt(st), st === 'pending' && cnt(st) > 0))}`);
       if (!kind) { const ok = inRange(), pool = all.filter((u) => ok(u.createdAt)), tk = (k) => pool.filter((u) => kindOf(u) === k).length;
-        render($('#types', body), html`${chip('type', '', !type, t('admin.p.all'), pool.length)}${['customer', 'driver', 'company'].map((k) => chip('type', k, type === k, t('admin.tab.' + k + 's'), tk(k)))}`); }
+        render($('#types', body), html`${chip('type', '', !type, t('admin.p.all'), pool.length)}${['customer', 'driver', 'company'].map((k) => chip('type', k, type === k, t('admin.tab.' + (k === 'company' ? 'companies' : k + 's')), tk(k)))}`); }
       render($('#list', body), rows.length ? html`<div class="pl-list">${rows.map(row)}</div>${all.length >= 300 ? html`<p class="hint">${t('admin.p.cap')}</p>` : ''}`
         : html`<div class="empty">${all.length && (status || type || $('#fq', body).value) ? t('admin.noneUsers') : t('admin.p.empty.' + (kind || 'all'))}</div>`);
     };
@@ -859,7 +859,6 @@ function settings(body) {
       <label class="row"><input type="checkbox" name="valueGuardOn" ${S.valueGuardOn ? 'checked' : ''}> <span>${t('admin.s.valueGuard')}</span></label>
       <div class="grid-3">${num('valueGuardFrom', 'valueGuardFrom', 1, 1)}</div><p class="hint">${t('admin.s.valueGuardHint')}</p>
       <label class="row"><input type="checkbox" name="offersEnabled" ${S.offersEnabled !== false ? 'checked' : ''}> <span>${t('admin.s.offersEnabled')}</span></label>
-      <label class="row"><input type="checkbox" name="testPayments" ${S.testPayments ? 'checked' : ''}> <span>${t('admin.s.testPayments')}</span></label>${S.testPaymentsAllowed ? '' : html`<p class="hint">${t('admin.s.testNeedsEnv')}</p>`}
       <label class="row"><input type="checkbox" name="autoApproveCustomers" ${S.autoApproveCustomers ? 'checked' : ''}> <span>${t('admin.s.autoApprove')}</span></label></div>
     <div class="card stack"><h3>${t('admin.company.title')}</h3><p class="hint">${t('admin.company.hint')}</p>
       ${['name', 'phone', 'whatsapp', 'email', 'address', 'hours', 'facebook', 'instagram', 'tiktok', 'youtube'].map((k) => html`<label class="f">${t('admin.company.' + k)}<input name="company.${k}" maxlength="160" ${['phone', 'whatsapp', 'email', 'facebook', 'instagram', 'tiktok', 'youtube'].includes(k) ? 'dir="ltr"' : ''} value="${S.company?.[k] || ''}"></label>`)}
@@ -885,7 +884,7 @@ function settings(body) {
   const f = $('#sf', body);
   // نظام دفع واحد بس ظاهر: الحقول بتتخبّى (مش بتتمسح) فالقيم بتفضل محفوظة ولو رجّعت النظام التاني
   const sysEls = (names, scope) => names.map((n) => f.elements[n]?.closest(scope)).filter(Boolean);
-  const ESC_ONLY = [...sysEls(['codEnabled', 'cancelPaidDriverPct', 'instapay.handle'], '.card'), ...sysEls(['commissionPct', 'newDriver.orders', 'newDriver.commissionPct', 'autoReleaseHours', 'prepaidGraceMin', 'minWithdraw', 'mismatchCompensation', 'mismatchMaxPer30d', 'testPayments'], 'label')];
+  const ESC_ONLY = [...sysEls(['codEnabled', 'cancelPaidDriverPct', 'instapay.handle'], '.card'), ...sysEls(['commissionPct', 'newDriver.orders', 'newDriver.commissionPct', 'autoReleaseHours', 'prepaidGraceMin', 'minWithdraw', 'mismatchCompensation', 'mismatchMaxPer30d'], 'label')];
   const DIR_ONLY = sysEls(['dcPct', 'finesEnabled', 'dcPerKm'], '.card');
   const applySys = () => { const direct = f.elements.paySys.value === 'direct'; ESC_ONLY.forEach((e) => { e.hidden = direct; }); DIR_ONLY.forEach((e) => { e.hidden = !direct; }); };
   $$('input[name=paySys]', f).forEach((r) => r.addEventListener('change', applySys)); applySys();
@@ -915,7 +914,7 @@ function settings(body) {
         const n = (k) => Number(f.elements[k].value);
         const r = await api('admin/settings/save', {
           perKm: n('perKm'), minPrice: n('minPrice'), commissionPct: n('commissionPct'), roadFactor: n('roadFactor'), ordersListLimit: n('ordersListLimit'), geofenceMeters: n('geofenceMeters'),
-          maxCancellations: n('maxCancellations'), latePointsLimit: n('latePointsLimit'), minWithdraw: n('minWithdraw'), autoApproveCustomers: f.elements.autoApproveCustomers.checked, testPayments: f.elements.testPayments.checked,
+          maxCancellations: n('maxCancellations'), latePointsLimit: n('latePointsLimit'), minWithdraw: n('minWithdraw'), autoApproveCustomers: f.elements.autoApproveCustomers.checked,
           deliveryCode: f.elements.deliveryCode.checked, valueGuardOn: f.elements.valueGuardOn.checked, valueGuardFrom: n('valueGuardFrom'), autoReleaseHours: n('autoReleaseHours'),
           startCode: f.elements.startCode.checked, mismatchCompensation: n('mismatchCompensation'), mismatchMaxPer30d: n('mismatchMaxPer30d'), maxActiveJobs: n('maxActiveJobs'),
           avgSpeedKmh: n('avgSpeedKmh'), deliveryBufferMin: n('deliveryBufferMin'), stallMinutes: n('stallMinutes'),

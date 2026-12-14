@@ -1,5 +1,5 @@
 import { auth } from './firebase.js';
-import { api } from './api.js';
+import { api, twofa } from './api.js';
 import { checkSource } from './docCheck.js';
 
 // حجم/جودة الصورة حسب النوع: المستندات محتاجة وضوح، وصور الشحنة أخف عشان قاعدة D1 المجانية حدها 500MB
@@ -32,7 +32,9 @@ export function resolveImg(ref) {
   if (!ref) return Promise.resolve('');
   if (cache.has(ref)) return cache.get(ref);
   const p = (async () => {
-    const r = await fetch('/api/files/' + String(ref).slice(3), { headers: { Authorization: 'Bearer ' + (await auth.currentUser.getIdToken()) } });
+    const headers = { Authorization: 'Bearer ' + (await auth.currentUser.getIdToken()) };
+    const t2 = twofa.get(); if (t2) headers['x-2fa'] = t2; // الأدمن: من غيرها السيرفر بيرفض ملفات غيره
+    const r = await fetch('/api/files/' + String(ref).slice(3), { headers });
     return r.ok ? URL.createObjectURL(await r.blob()) : '';
   })().catch(() => '');
   cache.set(ref, p); p.then((v) => { if (!v) cache.delete(ref); });

@@ -9,7 +9,7 @@ const stepIdx = (s) => STEP_OF[s] ?? 1;
 
 export function renderTrack(view, token) {
   render(view, html`<div class="page-head"><h1>${t('track.pageTitle')}</h1></div><div id="trk" class="stack">${spinner()}</div>`);
-  const box = view.querySelector('#trk'); let map = null, truck = null, dst = null, timer = null, dead = false;
+  const box = view.querySelector('#trk'); let map = null, timer = null, dead = false;
   async function load() {
     let r, st;
     try { const res = await fetch('/api/track', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: token }) }); st = res.status; r = await res.json().catch(() => ({})); } catch { st = 0; } // st=0 = الشبكة فعلاً وقعت؛ ردّ غير JSON (صفحة خطأ 5xx) مش «مفيش اتصال»
@@ -28,8 +28,8 @@ export function renderTrack(view, token) {
     if ((r.dropoff || r.location) && !window.L?.map) { const tm = box.querySelector('#tmap'); if (tm) tm.textContent = t('map.unavailable'); } // الخريطة مش متاحة: باقي بيانات التتبّع شغّالة
     else if (r.dropoff || r.location) {
       const c = r.location || r.dropoff; map = createMap(box.querySelector('#tmap'), { center: [c.lat, c.lng], zoom: 13 });
-      if (r.dropoff) dst = L.marker([r.dropoff.lat, r.dropoff.lng], { icon: pinIcon('b') }).addTo(map);
-      if (r.location) { truck = L.marker([r.location.lat, r.location.lng], { icon: pinIcon('truck') }).addTo(map); if (r.dropoff) map.fitBounds([[r.location.lat, r.location.lng], [r.dropoff.lat, r.dropoff.lng]], { padding: [50, 50] }); }
+      if (r.dropoff) L.marker([r.dropoff.lat, r.dropoff.lng], { icon: pinIcon('b') }).addTo(map);
+      if (r.location) { L.marker([r.location.lat, r.location.lng], { icon: pinIcon('truck') }).addTo(map); if (r.dropoff) map.fitBounds([[r.location.lat, r.location.lng], [r.dropoff.lat, r.dropoff.lng]], { padding: [50, 50] }); }
     }
   }
   const stop = () => { clearInterval(timer); timer = null; };

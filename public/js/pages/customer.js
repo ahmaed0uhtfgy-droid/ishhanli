@@ -49,7 +49,7 @@ export function renderNewOrder(el) {
   if (!cats.length || !sizes.length) { render(el, html`<div class="empty">${t('err.settings')}</div>`); return () => {}; }
   const vkeys = S.vehicleGuideOn === false ? [] : VEHICLE_KEYS.filter((k) => S.vehicleGuide?.[k]?.maxKg > 0 && S.sizes?.[S.vehicleGuide[k].size]); // عربيات مفعّلة وحجمها موجود
   let vpick = null;
-  const pts = {}; let mode = 'pickup', service = 'cargo', quote = null, qTimer = null, qSeq = 0;
+  const pts = {}; let mode = 'pickup', service = 'cargo', qTimer = null, qSeq = 0;
   const saved = Array.isArray(state.profile?.addresses) ? state.profile.addresses : [];
   const hasMap = !!window.L?.map; // الخريطة اختيارية: من غيرها بنحدد النقط بالبحث/العناوين المحفوظة/الموقع الحالي والطلب يتبعت عادي
 
@@ -66,6 +66,8 @@ export function renderNewOrder(el) {
         <label class="f">${t('account.dropSaved')}<select id="sB"><option value="">—</option>${saved.map((x, i) => html`<option value="${i}">${x.label}</option>`)}</select></label>
       </div>` : ''}
       <label class="f">${t('order.pickup')}<input name="pAddr" placeholder="${t('new.addr')}"></label>
+      <label class="f">${t('landmark.label')}<input name="landmark" maxlength="120" placeholder="${t('landmark.ph')}"></label>
+      <p class="hint">${t('landmark.hint')}</p>
       <label class="f">${t('order.dropoff')}<input name="dAddr" placeholder="${t('new.addr')}"></label>
       ${S.passengersEnabled && classes.length ? html`<div class="grid-2" data-only="passengers" hidden><label class="f">${t('new.vehicleClass')}<select name="vehicleClass">${classes.map(([k, c]) => html`<option value="${k}">${label(c, k)}</option>`)}</select></label><label class="f">${t('new.passengers')}<input type="number" name="passengers" min="1" max="${classes[0][1].seats}" value="2" inputmode="numeric"></label></div><p class="hint" data-only="passengers" hidden>${t(S.dcEnabled === true ? 'new.paxNote.direct' : 'new.paxNote')} ${S.dcEnabled === true ? '' : t('new.prepayPax')}</p>` : ''}
       <div class="grid-2" data-only="cargo">
@@ -170,19 +172,19 @@ export function renderNewOrder(el) {
   // عرض السعر التلقائي (بيتحسب على السيرفر — مش ممكن العميل يتلاعب فيه)
   function scheduleQuote() { clearTimeout(qTimer); qTimer = setTimeout(doQuote, 350); }
   async function doQuote() {
-    if (!pts.pickup || !pts.dropoff) { quote = null; quoteBox.textContent = t('new.needPoints'); return; }
+    if (!pts.pickup || !pts.dropoff) { quoteBox.textContent = t('new.needPoints'); return; }
     const seq = ++qSeq; render(quoteBox, spinner());
     try {
       const r = await api('quote', service === 'passengers'
         ? { service, pickup: pts.pickup, dropoff: pts.dropoff, vehicleClass: f.vehicleClass.value, coupon: f.coupon.value.trim() }
         : { pickup: pts.pickup, dropoff: pts.dropoff, category: f.category.value, size: f.size.value, ...(vpick ? { vehiclePick: vpick } : {}), coupon: f.coupon.value.trim() });
-      if (seq !== qSeq) return; quote = r;
+      if (seq !== qSeq) return;
       const disc = r.discount ? html`<p class="hint" style="margin:.4rem 0 0;color:var(--nile)">${t('coupon.applied')} ${fmtMoney(r.discount)} · ${t('coupon.due')} <b>${fmtMoney(r.amountDue)}</b></p>` : '';
       const cerr = r.couponError ? html`<p class="hint" style="margin:.4rem 0 0;color:var(--brick)">${t('err.' + r.couponError)}</p>` : '';
       render(quoteBox, html`<div class="row"><div class="grow"><div class="muted small">${t('new.estPrice')}</div><b style="font:700 1.9rem var(--font-display)">${fmtMoney(r.price)}</b></div>
         <div class="muted small">${fmtNum(r.distanceKm)} ${t('common.km')}${r.source === 'estimate' ? ' ~' : ''}</div></div>
         <p class="hint" style="margin:.5rem 0 0">${t('new.priceNote')}${r.source === 'estimate' ? ' ' + t('new.approxDist') : ''}</p>${disc}${cerr}`);
-    } catch (e) { if (seq === qSeq) { quote = null; quoteBox.textContent = errMsg(e); } }
+    } catch (e) { if (seq === qSeq) { quoteBox.textContent = errMsg(e); } }
   }
   f.category.addEventListener('change', scheduleQuote); f.size.addEventListener('change', scheduleQuote);
   f.coupon.addEventListener('input', scheduleQuote); // كود الخصم بيغيّر السعر المطلوب (بيتحقق منه على السيرفر)
@@ -256,7 +258,7 @@ export function renderNewOrder(el) {
         for (let i = 0; !trip && i < files.length; i++) { $('#progress', el).textContent = `${t('auth.uploading')} ${i + 1}/${files.length}`; refs.push(await uploadImage(files[i], 'cargo')); }
         $('#progress', el).textContent = t('auth.saving');
         const r = await api('orders/create', {
-          key: idemKey, pickup: pts.pickup, dropoff: pts.dropoff,
+          key: idemKey, pickup: pts.pickup, dropoff: pts.dropoff, landmark: f.landmark.value.trim(),
           prepay: !trip && !!f.prepay?.checked,
           ...(trip ? { service: 'passengers', vehicleClass: f.vehicleClass.value, passengers: f.passengers.value } : { service: 'cargo', category: f.category.value, size: f.size.value, weightKg: f.weightKg.value, itemsCount: f.itemsCount.value || 1, declaredValue: f.declaredValue.value || 0, ...(vpick ? { vehiclePick: vpick } : {}), ...(f.companion ? { companion: f.companion.checked } : {}), ...(f.codAmount && f.codAmount.value ? { codAmount: f.codAmount.value } : {}) }),
           description: trip ? f.descriptionTrip.value : f.description.value.trim(), photos: refs, instant: !(f.offersOnly && f.offersOnly.checked), scheduledAt: new Date(f.scheduledAt.value).toISOString(),

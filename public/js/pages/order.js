@@ -204,8 +204,7 @@ export function renderOrder(el, id) {
             <div class="small">${t('order.payTo')}: <b dir="ltr">${ip.handle}</b> — ${ip.name}</div></div>
           <label class="f" style="margin-top:.8rem">${t('order.proof')}<input type="file" id="proof" accept="image/*"></label>
           <label class="f" style="margin-top:.5rem">${t('order.payRef')}<input id="payref" maxlength="40"></label>
-          <div class="row" style="margin-top:.8rem"><button class="btn primary grow" data-act="pay">${t('order.sendProof')}</button><button class="btn ghost sm" data-act="cancel">${t('order.cancel')}</button></div>
-          ${state.settings.testPayments && state.settings.testPaymentsAllowed ? html`<div class="action warn" style="margin-top:.8rem"><p class="small">${t('order.testBanner')}</p><button class="btn ok block" data-act="payTest">${t('order.payTest')}</button></div>` : ''}</div>`;
+          <div class="row" style="margin-top:.8rem"><button class="btn primary grow" data-act="pay">${t('order.sendProof')}</button><button class="btn ghost sm" data-act="cancel">${t('order.cancel')}</button></div></div>`;
       }
       if (s === 'payment_review') return html`<div class="action info">${t('order.reviewing')}</div>`;
       if (o.direct === true && ['paid', 'heading_pickup', 'picked_up', 'in_transit'].includes(s)) return html`<div class="action info"><p>${t('order.directPay')}</p>${o.arrivedAt && ['paid', 'heading_pickup'].includes(s) ? html`<p class="small"><b>${t('fine.customerArrived')}</b></p>` : ''}${o.fineDue > 0 ? html`<p class="small no-t"><b>${t('fine.orderFineCustomer', { fine: fmtMoney(o.fineDue) })}</b></p>` : ''}${fineStage(o) > 0 ? html`<p class="small no-t">${t('fine.cancelNote', { amount: fmtMoney(fineStage(o)) })}</p>` : ''}${['picked_up', 'in_transit'].includes(s) ? html`<p class="small">${t('order.directAuto', { hours: fmtNum(state.settings.dcAutoCompleteHours || 24) })}</p><div class="row"><button class="btn ok grow" data-act="confirm">${t('order.directConfirm')}</button></div>` : html`<div class="row"><button class="btn ghost sm" data-act="cancel">${t('order.directCancel')}</button></div>`}</div>`;
@@ -273,7 +272,6 @@ export function renderOrder(el, id) {
       ${o.description ? kv(t('order.notes'), o.description) : ''}
       ${showDriver ? kv(t('order.driver'), html`${o.driverName} — ${tel(o.driverPhone)} <span class="muted small">(${t('vehicle.' + o.driverVehicle) === 'vehicle.' + o.driverVehicle ? o.driverVehicle : t('vehicle.' + o.driverVehicle)})</span>${o.driverTrust ? html`<div style="margin-top:.2rem">${trustBadge(o.driverTrust)}</div>` : ''}`) : ''}
       ${showDriver && role === 'customer' && (o.handler?.vehiclePhotoRef || o.driverVehiclePhoto) ? kv(t('order.vehiclePhoto'), photos([o.handler?.vehiclePhotoRef || o.driverVehiclePhoto])) : ''}
-      ${o.paymentMethod === 'test' ? kv(t('order.payMethod'), t('order.testPay')) : ''}
       ${o.handler ? kv(t('fleet.handler'), html`${o.handler.name} — ${tel(o.handler.phone)} <span class="muted small" dir="ltr">(${o.handler.plate})</span>${o.handler.companyName && role !== 'customer' ? html` <span class="muted small">· ${o.handler.companyName}</span>` : ''}`) : ''}
       ${showCustomer ? kv(t('order.customer'), html`${o.customerName}${showCustPhone ? html` — ${tel(o.customerPhone)}` : ''}`) : ''}
     </dl></div>
@@ -339,6 +337,21 @@ export function renderOrder(el, id) {
     clearInterval(tripTimer); const el = left.querySelector('#tripClock'); if (!el) return;
     const tick = () => { const st = +el.dataset.start, dl = +el.dataset.deadline, n = Date.now(); el.textContent = fmtClock(n - st) + (dl ? (n > dl ? ' · ' + t('trip.over') + ' ' + fmtClock(n - dl) : ' · ' + t('trip.left') + ' ' + fmtClock(dl - n)) : ''); };
     tick(); tripTimer = setInterval(tick, 1000);
+  }
+  // ---------- علامة مميزة عند الاستلام: العميل يكتبها، وسواق الطلب يشوفها ويبلغ العميل إنه واقف عندها ----------
+  function landmarkHtml(o) {
+    const atPickup = ['paid', 'heading_pickup'].includes(o.status);
+    const since = o.waitingAt ? fmtDate(o.waitingAt) : '';
+    if (role === 'customer' && o.customerId === uid && (atPickup || ['open', 'accepted', 'awaiting_payment', 'payment_review'].includes(o.status))) {
+      return html`<div class="card stack" id="landmarkCard">${atPickup && since ? html`<div class="action good"><p><b>${t('landmark.waitingSince', { time: since })}</b></p></div>` : ''}
+        <label class="f">${t('landmark.k')}<input id="lmk" maxlength="120" value="${o.landmark || ''}" placeholder="${t('landmark.ph')}"></label>
+        <p class="hint">${t('landmark.hint')}</p><button class="btn ghost sm" type="button" data-act="saveLandmark">${t('landmark.save')}</button></div>`;
+    }
+    if (role === 'driver' && o.driverId === uid && (atPickup || ['accepted', 'payment_review'].includes(o.status))) {
+      return html`<div class="card stack" id="landmarkCard"><div><b>${t('landmark.k')}</b><p style="margin:.2rem 0 0">${o.landmark || t('landmark.none')}</p></div>
+        ${atPickup ? html`<button class="btn primary block" type="button" data-act="waiting">${t('landmark.driverBtn')}</button><p class="hint">${t('landmark.driverHint')}</p>${since ? html`<p class="small muted">${t('landmark.sentAt', { time: since })}</p>` : ''}` : ''}</div>`;
+    }
+    return '';
   }
   // ---------- رابط متابعة للمستلم ----------
   function shareHtml(o) {
@@ -429,7 +442,9 @@ export function renderOrder(el, id) {
     role = state.profile.role === 'admin' && o.customerId === uid ? 'customer' : state.profile.role; // الأدمن على طلب هو عمله بيتعامل كعميل
     render($('#title', el), html`${t('order.title')} ${orderNo(o.id)} ${stamp(o.status, o.service, o.direct)}`);
     render($('#rlink', el), RECEIPT_STATUS.includes(o.status) ? html`<a class="btn ghost sm" href="#/receipt/${o.id}">${t('receipt.open')}</a>` : '');
-    render(left, html`${stepsHtml(o)}${showNextSteps(o, role) ? nextStepsCard(pushSupport()) : ''}${driverCard(o)}<div id="actions">${actionsHtml(o)}${handlerHtml(o)}</div>${codeHtml(o)}${tripHtml(o)}${guardHtml(o)}${timesHtml(o)}${o.late ? html`<div class="action bad"><p>${t('trip.late')}</p></div>` : ''}${role === 'admin' ? html`<div class="row"><button class="btn ghost sm" type="button" data-act="evidence">${t('evidence.btn')}</button></div>` : ''}${moneyHtml(o)}${shareHtml(o)}${reorderHtml(o)}${safetyHtml(o)}${detailsHtml(o)}`);
+    const typed = $('#lmk', left), draft = typed && typed.value !== typed.defaultValue ? typed.value : null, hadFocus = typed && document.activeElement === typed; // ما نمسحش اللي العميل بيكتبه لو الصفحة اتحدّثت
+    render(left, html`${stepsHtml(o)}${showNextSteps(o, role) ? nextStepsCard(pushSupport()) : ''}${driverCard(o)}<div id="actions">${actionsHtml(o)}${handlerHtml(o)}</div>${landmarkHtml(o)}${codeHtml(o)}${tripHtml(o)}${guardHtml(o)}${timesHtml(o)}${o.late ? html`<div class="action bad"><p>${t('trip.late')}</p></div>` : ''}${role === 'admin' ? html`<div class="row"><button class="btn ghost sm" type="button" data-act="evidence">${t('evidence.btn')}</button></div>` : ''}${moneyHtml(o)}${shareHtml(o)}${reorderHtml(o)}${safetyHtml(o)}${detailsHtml(o)}`);
+    const lmk = $('#lmk', left); if (lmk && draft !== null) lmk.value = draft; if (lmk && hadFocus) lmk.focus();
     hydrate(left); ensureCode(o); startClock();
     const st = $('#stars', left); if (st) getStars = starsInput(st);
     drawMap(o); syncTracking(o); syncChat(o);
@@ -444,6 +459,11 @@ export function renderOrder(el, id) {
     async arrived() { // «وصلت»: بنبعت موقع السواق والسيرفر بيتحقق إنه جوه نطاق نقطة الاستلام
       let loc; try { loc = await getPos(); } catch (e) { toast(errMsg(e), true); return; }
       await call('orders/arrived', { loc }, 'fine.arrivedToast');
+    },
+    async saveLandmark() { await call('orders/landmark', { landmark: $('#lmk', left).value.trim() }, 'landmark.saved'); },
+    async waiting() { // «أنا واقف عند العلامة»: السيرفر بيتحقق من الموقع وبيبعت رسالة وإشعار للعميل
+      let loc; try { loc = await getPos(); } catch (e) { toast(errMsg(e), true); return; }
+      await call('orders/waiting', { loc }, 'landmark.sentToast');
     },
     async noshow() {
       const S = state.settings, a = S.fineArrivedAmount || 0;
@@ -516,7 +536,6 @@ export function renderOrder(el, id) {
       await call('orders/cancel', { reason }, 'order.cancelledToast');
       if (role === 'driver') location.hash = '#/driver/jobs';
     },
-    async payTest() { await call('orders/pay-test', {}, 'order.payTestDone'); },
     async pay() {
       const ref = await uploadImage(requireFile('proof'), 'payment');
       await call('orders/pay', { proofRef: ref, reference: $('#payref', left).value }, 'order.proofSent');
