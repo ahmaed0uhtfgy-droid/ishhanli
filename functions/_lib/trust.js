@@ -16,7 +16,7 @@ export function trustOf(u, s) {
   const level = idx === -1 ? 'new' : RULES[idx].level;
   const nextRule = idx === -1 ? RULES[RULES.length - 1] : idx === 0 ? null : RULES[idx - 1];
   const badges = [];
-  if (u.status === 'active') badges.push('verified');                 // الأدمن راجع البطاقة والرخصة والاستمارة
+  if (u.status === 'active' && !u.unreviewed) badges.push('verified'); // الأدمن راجع المستندات (التفعيل الفوري ما بياخدهاش قبل المراجعة)
   if (u.phone_verified) badges.push('phone');
   if (ratings >= 20 && avg >= 4.8) badges.push('top_rated');
   if (trips >= 15 && cancels === 0) badges.push('reliable');

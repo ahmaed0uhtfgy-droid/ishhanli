@@ -1,14 +1,13 @@
 // اختبار عام لعزل الطلبات: كل راوت (غير أدمن) بياخد orderId × كل حالة طلب × غريب (عميل/سواق مش طرف) = لازم يترفض ومفيش أي مستند يتغيّر.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { boot } from '../helpers/harness.mjs';
+import { boot, apiSource } from '../helpers/harness.mjs';
 
 let h;
-const SRC = readFileSync(new URL('../../functions/api/[[route]].js', import.meta.url), 'utf8').split('\n');
+const SRC = apiSource().split('\n');
 // الراوتات (غير الأدمن) اللي بتقرا orderId من الـbody
 function orderRoutes() {
-  const start = SRC.findIndex((l) => l.startsWith('const ROUTES')); const heads = [];
-  SRC.forEach((l, i) => { const m = i > start && /^  async (?:'([^']+)'|([A-Za-z0-9_]+))\(/.exec(l); if (m) heads.push([i, m[1] || m[2]]); });
+  const heads = [];
+  SRC.forEach((l, i) => { const m = /^  async (?:'([^']+)'|([A-Za-z0-9_]+))\(/.exec(l); if (m) heads.push([i, m[1] || m[2]]); });
   return heads.filter(([i, n], k) => !n.startsWith('admin/') && /body\??\.orderId/.test(SRC.slice(i, heads[k + 1]?.[0] ?? SRC.length).join('\n'))).map(([, n]) => n);
 }
 // استثناءات مقصودة: السواق يقدر يشوف/يقدّم عرض/يقبل على طلب *مفتوح*

@@ -8,6 +8,17 @@
  *  - gate (اختياري): دالة async بترجّع true/false — لو false الدورة دي بتتخطى من غير ما تنادي fn (بنستخدمها مع sync لتوفير القراءات)
  * الفاصل الزمني (ms) ممكن يبقى دالة عشان يتغير حسب الحالة. اعرف حدود الطلبات المجانية في الـ README.
  */
+const live = new Set(); // كل المحدّثات الشغالة (عشان وصول إشعار يحدّثها فوراً)
+let pokeAgain = null;
+/**
+ * تحديث فوري لكل المحدّثات الشغالة لما يوصل إشعار. من غير مسح dedupe (فالفورمات ما تتعادش رسمها لو البيانات زي ما هي).
+ * المرة التانية بعد ٥ ثواني عشان كاش العدّادات على السيرفر (STAMP_TTL_MS = 4 ثواني) ممكن يرد "مفيش تغيير" في أول مرة.
+ */
+export function refreshLive(againMs = 5000) {
+  live.forEach((poke) => poke());
+  clearTimeout(pokeAgain); pokeAgain = setTimeout(() => live.forEach((poke) => poke()), againMs);
+}
+
 export function poll(fn, ms, cb, { onError, dedupe = false, gate = null } = {}) {
   let stopped = false, timer = null, running = false, again = false, last = null, lastErr = null, force = true, errCount = 0; // أول دورة وstop.now دايماً بتجيب البيانات
   // POLL_SCALE (من config.js): مضاعف لكل الفواصل. 3 = مناسب للكوتا المجانية في Firestore (50 ألف قراءة/يوم). 1 = السرعة الأصلية (خطة Blaze).
@@ -31,16 +42,18 @@ export function poll(fn, ms, cb, { onError, dedupe = false, gate = null } = {}) 
       if (!dedupe || key !== last) { last = key; cb(data); }
     } catch (e) {
       errCount = Math.min(errCount + 1, 3); gate?.reset?.(); // فشل الجلب: نعيد المحاولة في الدورة الجاية حتى لو مفيش تغيير
-      if (!stopped && e.code !== lastErr) { lastErr = e.code; if (onError?.(e) === false) stopped = true; }
+      if (!stopped && e.code !== lastErr) { lastErr = e.code; if (onError?.(e) === false) { stopped = true; live.delete(poke); } }
     } finally {
       running = false;
       if (again && !stopped) { again = false; tick(); } else schedule();
     }
   }
   const onVis = () => { if (!document.hidden && !stopped) tick(); };
+  const poke = () => { if (!stopped) { force = true; tick(); } };
+  live.add(poke);
   document.addEventListener('visibilitychange', onVis);
   tick();
-  const stop = () => { stopped = true; clearTimeout(timer); document.removeEventListener('visibilitychange', onVis); };
+  const stop = () => { stopped = true; live.delete(poke); clearTimeout(timer); document.removeEventListener('visibilitychange', onVis); };
   stop.now = async () => { // تحديث فوري: يستنى أي طلب شغال وبعدها يجيب البيانات الجديدة
     if (stopped) return; last = null; force = true;
     for (let i = 0; running && i < 100; i++) await new Promise((r) => setTimeout(r, 50));

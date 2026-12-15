@@ -50,7 +50,6 @@ export function collectDocs(body, settings, accountType, fileRef) {
 // ---------- مراجعة المستندات (الأدمن) وإعادة الرفع (السواق) ----------
 export const DOC_LABELS = { idFront: ['وش البطاقة', 'ID front'], idBack: ['ضهر البطاقة', 'ID back'], license: ['الرخصة', 'License'], vehiclePhoto: ['صورة السيارة', 'Vehicle photo'], vehicleReg: ['استمارة السيارة', 'Vehicle registration'], selfie: ['السيلفي', 'Selfie'], commercialReg: ['السجل التجاري', 'Commercial register'], taxCard: ['البطاقة الضريبية', 'Tax card'], otherProof: ['إثبات آخر', 'Other proof'] };
 export const ALL_DOC_KEYS = Object.keys(BODY_FIELD);
-export const REVIEW_STATUSES = ['pending', 'approved', 'rejected', 'requested'];
 
 /** حالة المستند (required|optional|off) لنوع الحساب، أو null لو المستند مش مسموح لنوع الحساب ده أصلاً */
 export function docState(settings, accountType, doc) {
@@ -71,6 +70,16 @@ function docOk(row, review, k) {
   return !e || e.status === 'approved';
 }
 function docWhy(row, review, k) { return !row?.[REF_FIELD[k]] ? (review?.[k]?.status === 'requested' ? 'requested' : 'missing') : (review?.[k]?.status || 'pending'); }
+
+/**
+ * هل رفض/طلب المستند ده يوقف سواق متفعّل ولسه ما اتراجعش؟ المطلوب (required) بس. للشركة: «الإثبات» يوقف لو مفيش إثبات تاني مرفوع وغير مرفوض.
+ */
+export function blocksActive(row, settings, review, doc) {
+  const company = row?.account_type === 'company';
+  if (docState(settings, company ? 'company' : 'individual', doc) !== 'required') return false;
+  if (company && PROOF_KEYS.includes(doc)) return !PROOF_KEYS.some((k) => row[REF_FIELD[k]] && !['rejected', 'requested'].includes(review?.[k]?.status));
+  return true;
+}
 
 /**
  * المطلوب اللي لسه ناقص قبل تفعيل حساب سواق: [{doc, why}] (why = missing | pending | rejected | requested). فاضية = جاهز.

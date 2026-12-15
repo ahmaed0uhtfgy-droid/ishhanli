@@ -37,4 +37,3 @@ export async function googleToken(env, scope) {
   cache.set(ck, { token: j.access_token, exp: Date.now() + j.expires_in * 1000 });
   return j.access_token;
 }
-export const resetTokenCache = () => cache.clear();

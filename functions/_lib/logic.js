@@ -23,7 +23,8 @@ export const DEFAULTS = {
   valueGuardFrom: 20000,   // حد القيمة المعلنة بالجنيه
   latePointsLimit: 5,      // عدد نقاط التأخير اللي بعده السواق يظهر للأدمن للمراجعة (حظر أو مسح) — 0 = تعطيل. مفيش تجميد تلقائي ولا تأثير على الثقة/العمولة
   minWithdraw: 100,        // أقل مبلغ سحب
-  autoApproveCustomers: true, // العميل بيتفعّل تلقائياً (الأدمن يقدر يقفلها من الإعدادات)؛ السواق دايماً مراجعة يدوية
+  autoApproveCustomers: true, // العميل بيتفعّل تلقائياً (الأدمن يقدر يقفلها من الإعدادات)؛ السواق حسب instantDriverActivation
+  instantDriverActivation: false, // true: السواق/الشركة بيتفعّل أول ما يرفع كل المطلوب، والأدمن يراجع بعدها (users.unreviewed)
   driverDocs: DEFAULT_DRIVER_DOCS, companyDocs: DEFAULT_COMPANY_DOCS, // مستندات توثيق السواق/الشركة: لكل مستند «required» أو «optional» أو «off» (الأدمن بيحددها)
   // إلغاء العميل بعد قبول سواق على طلب مدفوع: نسبة تعويض للسواق + نسبة للمنصة، والباقي يرجع للعميل (% من سعر الطلب)
   cancelPaidDriverPct: 10, cancelPaidPlatformPct: 5,          // السواق قبل ولسه ما بدأش الطريق
@@ -158,6 +159,7 @@ export async function loadSettings(env) {
     valueGuardOn: d.valueGuardOn === true, valueGuardFrom: Math.floor(num(d.valueGuardFrom, D.valueGuardFrom, 1, 1e9)),
     minWithdraw: num(d.minWithdraw, D.minWithdraw, 1),
     autoApproveCustomers: typeof d.autoApproveCustomers === 'boolean' ? d.autoApproveCustomers : D.autoApproveCustomers,
+    instantDriverActivation: d.instantDriverActivation === true,
     driverDocs: normDocs(d.driverDocs, DEFAULT_DRIVER_DOCS, IND_DOCS), companyDocs: normDocs(d.companyDocs, DEFAULT_COMPANY_DOCS, CO_DOCS),
     prepaidGraceMin: Math.floor(num(d.prepaidGraceMin, D.prepaidGraceMin, 0, 1440)),
     ...(() => { // نسب الإلغاء: كل مرحلة مجموعها لا يتعدى 100%
@@ -311,6 +313,7 @@ export function sanitizeSettings(b) {
     perKm: n(b.perKm, 0, 10000), minPrice: n(b.minPrice, 0, 1e6), commissionPct: n(b.commissionPct, 0, 100), mapTileUrl: b.mapTileUrl === undefined ? DEFAULTS.mapTileUrl : (cleanTileUrl(b.mapTileUrl, null) ?? (() => { throw bad(); })()), mapAttribution: String(b.mapAttribution ?? DEFAULTS.mapAttribution).trim().slice(0, 120), routingUrl: b.routingUrl === undefined ? DEFAULTS.routingUrl : (cleanRoutingUrl(b.routingUrl, null) ?? (() => { throw bad(); })()), roadFactor: n(b.roadFactor, 1, 3), ordersListLimit: Math.floor(n(b.ordersListLimit, 20, 300)),
     geofenceMeters: n(b.geofenceMeters, 0, 100000), maxCancellations: Math.floor(n(b.maxCancellations, 1, 1000)), latePointsLimit: Math.floor(n(b.latePointsLimit ?? 5, 0, 1000)), valueGuardOn: b.valueGuardOn === true, valueGuardFrom: Math.floor(n(b.valueGuardFrom ?? 20000, 1, 1e9)), minWithdraw: Math.floor(n(b.minWithdraw, 1, 1e7)),
     autoApproveCustomers: b.autoApproveCustomers === true,
+    instantDriverActivation: b.instantDriverActivation === true,
     driverDocs: cleanDocsInput(b.driverDocs, DEFAULT_DRIVER_DOCS, IND_DOCS, bad), companyDocs: cleanDocsInput(b.companyDocs, DEFAULT_COMPANY_DOCS, CO_DOCS, bad),
     prepaidGraceMin: Math.floor(n(b.prepaidGraceMin ?? 30, 0, 1440)),
     ...(() => {

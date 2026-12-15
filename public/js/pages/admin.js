@@ -186,7 +186,8 @@ function people(kind) {
       <div class="row" id="drow" hidden><label class="f">${t('admin.fin.from')}<input id="fd" type="date"></label><label class="f">${t('admin.fin.to')}<input id="fto" type="date"></label></div>
       <div id="list">${spinner()}</div></div>`);
     const inRange = () => { const f = $('#fd', body).value, tt = $('#fto', body).value; const fms = f ? new Date(f + 'T00:00:00').getTime() : 0, tms = tt ? new Date(tt + 'T23:59:59.999').getTime() : 0; return (ms) => (!fms || (ms || 0) >= fms) && (!tms || (ms || 0) <= tms); };
-    const visible = () => { const ok = inRange(); return all.filter((u) => ok(u.createdAt) && (!type || kindOf(u) === type)); };
+    const visible = () => { const ok = inRange(); return all.filter((u) => ok(u.createdAt) && (!type || kindOf(u) === type) && (!unrev || u.unreviewed)); };
+    let unrev = false; // فلتر «لسه ما اتراجعش» (سواقين التفعيل الفوري)
     const chip = (attr, val, on, text, n, warn) => html`<button type="button" class="pchip${on ? ' on' : ''}${warn ? ' warn' : ''}" ${raw(`data-${attr}="${val}"`)} aria-pressed="${on}">${text}<b>${n}</b></button>`;
     const facts = (u) => {
       const k = kindOf(u), rate = ratingText(u), f = [];
@@ -205,7 +206,7 @@ function people(kind) {
       const k = kindOf(u), title = k === 'company' ? (u.companyName || u.name) : u.name, wa = waLink(u.phone), pend = u.status === 'pending';
       return html`<article class="pl-row" data-status="${u.status}">
         <div class="pl-av k-${k}" aria-hidden="true">${String(title || '?').trim().charAt(0)}</div>
-        <div class="pl-main"><div class="pl-name"><b>${title}</b>${stamp(u.status)}${kind ? '' : html`<span class="pl-kind k-${k}">${t(roleKey(u))}</span>`}</div>
+        <div class="pl-main"><div class="pl-name"><b>${title}</b>${stamp(u.status)}${u.unreviewed ? html`<span class="stamp s-pending">${t('admin.unreviewed')}</span>` : ''}${kind ? '' : html`<span class="pl-kind k-${k}">${t(roleKey(u))}</span>`}</div>
           <div class="pl-sub"><span dir="ltr">${u.phone}</span>${k === 'company' && u.companyName ? html` · ${u.name}` : ''}${u.area ? html` · ${u.area}` : ''}</div>
           <div class="pl-facts">${facts(u)}</div></div>
         <div class="pl-acts">${u.phone ? html`<a class="btn ghost sm" href="tel:${u.phone}">${t('admin.p.call')}</a>` : ''}${wa ? html`<a class="btn ghost sm" href="${wa}" target="_blank" rel="noopener">${t('admin.p.wa')}</a>` : ''}
@@ -214,7 +215,7 @@ function people(kind) {
     };
     const paint = () => {
       const base = visible(), cnt = (s) => base.filter((u) => u.status === s).length, rows = base.filter((u) => !status || u.status === status);
-      render($('#chips', body), html`${chip('status', '', !status, t('admin.p.all'), base.length)}${PEOPLE_STATUS.filter((st) => st === 'pending' || st === 'active' || cnt(st) || status === st).map((st) => chip('status', st, status === st, t('status.' + st), cnt(st), st === 'pending' && cnt(st) > 0))}`);
+      render($('#chips', body), html`${chip('status', '', !status, t('admin.p.all'), base.length)}${PEOPLE_STATUS.filter((st) => st === 'pending' || st === 'active' || cnt(st) || status === st).map((st) => chip('status', st, status === st, t('status.' + st), cnt(st), st === 'pending' && cnt(st) > 0))}${unrev || all.some((u) => u.unreviewed) ? chip('unrev', '1', unrev, t('admin.unreviewed'), all.filter((u) => u.unreviewed).length, true) : ''}`);
       if (!kind) { const ok = inRange(), pool = all.filter((u) => ok(u.createdAt)), tk = (k) => pool.filter((u) => kindOf(u) === k).length;
         render($('#types', body), html`${chip('type', '', !type, t('admin.p.all'), pool.length)}${['customer', 'driver', 'company'].map((k) => chip('type', k, type === k, t('admin.tab.' + (k === 'company' ? 'companies' : k + 's')), tk(k)))}`); }
       render($('#list', body), rows.length ? html`<div class="pl-list">${rows.map(row)}</div>${all.length >= 300 ? html`<p class="hint">${t('admin.p.cap')}</p>` : ''}`
@@ -231,6 +232,7 @@ function people(kind) {
       downloadCsv(`${kind || 'users'}-${new Date().toLocaleDateString('en-CA')}.csv`, toCsv([{ h: t('auth.name'), v: (u) => u.name }, { h: t('admin.role'), v: (u) => t(roleKey(u)) }, { h: t('auth.phone'), v: (u) => u.phone }, { h: t('admin.status'), v: (u) => t('status.' + u.status) },
         { h: t('admin.trips'), v: (u) => u.completedOrders || 0 }, { h: t('admin.rating'), v: (u) => (u.ratingCount ? (u.ratingSum / u.ratingCount).toFixed(1) : '') }, { h: t('admin.joined'), v: (u) => new Date(u.createdAt || 0).toISOString().slice(0, 10) }], rows)); });
     body.addEventListener('click', (e) => {
+      if (e.target.closest('[data-unrev]')) { unrev = !unrev; return paint(); }
       const c = e.target.closest('[data-status]:not(article)'); if (c) { status = c.dataset.status; return paint(); }
       const ty = e.target.closest('[data-type]'); if (ty) { type = ty.dataset.type; return paint(); }
       const q = e.target.closest('[data-q]');
@@ -296,12 +298,16 @@ function docsPanel(u) {
 }
 // حالة البوابة + زرار التفعيل (بيتعطّل لحد ما كل المطلوب يتقبل، وفيه تجاوز صريح)
 function activateBox(u) {
-  if (u.status === 'active') return html``;
+  const live = u.status === 'active';
+  if (live && u.role !== 'driver') return html``;
+  const pause = live ? html`<span class="hint">${t('admin.pauseHint')}</span><button class="btn danger" data-s="pending">${t('admin.pauseDriver')}</button>` : '';
+  if (live && !u.unreviewed) return html`${pause}`;
   const miss = u.role === 'driver' ? docsGate(u, state.settings) : [];
   const names = miss.map((m) => `${m.doc === 'proof' ? t('admin.docs.proof') : t({ idFront: 'auth.idFront', idBack: 'auth.idBack', license: 'auth.license', vehiclePhoto: 'auth.vehiclePhoto', vehicleReg: 'auth.vehicleReg', selfie: 'auth.selfieId' }[m.doc] || 'admin.documents')} (${t(docStatusKey(m.why))})`).join('، ');
   return html`${u.role === 'driver' ? html`<p class="${miss.length ? 'err' : 'hint'}" id="gateMsg">${miss.length ? t('admin.docs.gateMissing', { list: names }) : t('admin.docs.gateOk')}</p>` : ''}
-    <button class="btn ok" data-s="active" ${miss.length ? 'disabled' : ''}>${t('admin.approve')}</button>
-    ${miss.length ? html`<button class="btn danger" data-s="active" data-force="1">${t('admin.docs.force')}</button>` : ''}`;
+    <button class="btn ok" data-s="active" ${miss.length ? 'disabled' : ''}>${t(live ? 'admin.confirmReview' : 'admin.approve')}</button>
+    ${miss.length ? html`<button class="btn danger" data-s="active" data-force="1">${t('admin.docs.force')}</button>` : ''}
+    ${pause}`;
 }
 
 function userModal(u, reload) {
@@ -315,6 +321,7 @@ function userModal(u, reload) {
       ${u.statusReason ? html`<dt>${t('status.reason')}</dt><dd>${u.statusReason}</dd>` : ''}</dl>
     <h3 style="margin-top:1rem">${t('admin.documents')}</h3>
     ${u.role === 'driver' ? html`<div id="docsBox">${docsPanel(u)}</div>` : html`<div class="stack">${docsRefs.map(([k, r]) => html`<div><div class="muted small">${t(k)}</div>${imgs([r])}</div>`)}</div>`}
+    ${u.role === 'driver' && u.status !== 'active' ? html`<div id="ordersBox"></div>` : ''}
     ${u.accountType === 'company' ? html`<h3 style="margin-top:1rem">${t('fleet.listTitle')}</h3><div id="fleetBox">${spinner()}</div>` : ''}
     ${u.role === 'driver' ? html`<h3 style="margin-top:1rem">${t('late.adminTitle')}</h3><div id="lateBox">${spinner()}</div>` : ''}
     <label class="f" style="margin-top:1rem">${t('admin.reason')}<input id="reason"></label>
@@ -335,6 +342,12 @@ function userModal(u, reload) {
         <tbody>${r.items.map((i) => html`<tr><td><a href="#/order/${i.orderId}">${orderNo(i.orderId)}</a></td><td>${t('late.' + i.kind)}</td><td class="small">${fmtDate(i.dueAt)}</td><td>${fmtNum(i.graceMin, 0)} ${t('late.min')}</td><td class="small">${fmtDate(i.at)}</td></tr>`)}</tbody></table></div>` : html`<p class="muted small">${t('late.none')}</p>`}
       ${r.points ? html`<button class="btn ghost sm" type="button" data-late="clear">${t('late.clear')}</button>` : ''}`);
   }).catch(() => {});
+  const loadOrders = () => { const box = $('#ordersBox', el); if (box) api('admin/driver-orders', { uid: u.id }).then(({ orders }) => {
+    render(box, orders.length ? html`<h3 style="margin-top:1rem">${t('admin.stuckTitle')}</h3><p class="hint">${t('admin.stuckHint')}</p><div class="stack">${orders.map((o) => html`<div class="card row" style="flex-wrap:wrap;gap:.5rem">
+      <span class="grow"><a href="#/order/${o.id}">${orderNo(o.id)}</a> · ${t('status.' + o.status)} · ${fmtMoney(o.amount)}<br><span class="small muted">${o.customerName} <a dir="ltr" href="tel:${o.customerPhone}">${o.customerPhone}</a></span></span>
+      ${o.canCancel ? html`<button type="button" class="btn danger sm" data-oc="${o.id}">${t('admin.cancelOrder')}</button>` : ''}</div>`)}</div>` : '');
+  }).catch((er) => { box.textContent = errMsg(er); }); };
+  loadOrders();
   if (u.accountType === 'company') api('admin/fleet', { uid: u.id }).then(({ drivers }) => { // سواقين الشركة ببياناتهم ومستنداتهم (حتى الموقوفين: السجل بيفضل)
     render($('#fleetBox', el), drivers.length ? html`<div class="stack">${drivers.map((d) => html`<div class="card stack"><div class="row"><b class="grow">${d.name}</b>${d.active ? '' : html`<span class="stamp s-banned">${t('fleet.removed')}</span>`}</div>
       <div class="muted small" dir="ltr">${d.phone} · ${d.nationalId} · ${d.plate}</div>${imgs([d.idRef, d.licenseRef, d.vehiclePhotoRef])}</div>`)}</div>` : html`<div class="empty">${t('fleet.empty')}</div>`);
@@ -348,6 +361,7 @@ function userModal(u, reload) {
       try {
         const r = await api('admin/driver-doc', { uid: u.id, doc, action, ...(reason ? { reason } : {}) });
         u.docsReview = r.review || u.docsReview; // الحالة الفعلية من السيرفر
+        if (r.paused) { toast(t('admin.pausedNow')); close(); return void reload(); }
         render($('#docsBox', el), docsPanel(u)); hydrate($('#docsBox', el)); render($('#actBox', el), activateBox(u));
         toast(t('common.done'));
       } catch (er) { toast(errMsg(er), true); }
@@ -364,6 +378,11 @@ function userModal(u, reload) {
     if (lc) return void busy(lc, async () => {
       if (!(await confirmDialog(t('late.clearConfirm'), { ok: t('late.clear') }))) return;
       try { await api('admin/late_clear', { uid: u.id, note: $('#reason', el).value.trim() }); toast(t('common.done')); close(); reload(); } catch (er) { toast(errMsg(er), true); }
+    });
+    const oc = e.target.closest('[data-oc]');
+    if (oc) return void busy(oc, async () => {
+      const note = await promptDialog(t('admin.cancelOrderReason'), { required: true }); if (note === null) return;
+      try { await api('admin/order-cancel', { orderId: oc.dataset.oc, note }); toast(t('common.done')); loadOrders(); } catch (er) { toast(errMsg(er), true); }
     });
     const b = e.target.closest('[data-s]'); if (!b) return; if (b.dataset.s === 'close') return close();
     busy(b, async () => {
@@ -859,7 +878,8 @@ function settings(body) {
       <label class="row"><input type="checkbox" name="valueGuardOn" ${S.valueGuardOn ? 'checked' : ''}> <span>${t('admin.s.valueGuard')}</span></label>
       <div class="grid-3">${num('valueGuardFrom', 'valueGuardFrom', 1, 1)}</div><p class="hint">${t('admin.s.valueGuardHint')}</p>
       <label class="row"><input type="checkbox" name="offersEnabled" ${S.offersEnabled !== false ? 'checked' : ''}> <span>${t('admin.s.offersEnabled')}</span></label>
-      <label class="row"><input type="checkbox" name="autoApproveCustomers" ${S.autoApproveCustomers ? 'checked' : ''}> <span>${t('admin.s.autoApprove')}</span></label></div>
+      <label class="row"><input type="checkbox" name="autoApproveCustomers" ${S.autoApproveCustomers ? 'checked' : ''}> <span>${t('admin.s.autoApprove')}</span></label>
+      <label class="row"><input type="checkbox" name="instantDriverActivation" ${S.instantDriverActivation ? 'checked' : ''}> <span>${t('admin.s.instantDriver')}</span></label><p class="hint">${t('admin.s.instantDriverHint')}</p></div>
     <div class="card stack"><h3>${t('admin.company.title')}</h3><p class="hint">${t('admin.company.hint')}</p>
       ${['name', 'phone', 'whatsapp', 'email', 'address', 'hours', 'facebook', 'instagram', 'tiktok', 'youtube'].map((k) => html`<label class="f">${t('admin.company.' + k)}<input name="company.${k}" maxlength="160" ${['phone', 'whatsapp', 'email', 'facebook', 'instagram', 'tiktok', 'youtube'].includes(k) ? 'dir="ltr"' : ''} value="${S.company?.[k] || ''}"></label>`)}
       <label class="f">${t('admin.company.about')}<textarea name="company.about" rows="4" maxlength="800">${S.company?.about || ''}</textarea></label></div>
@@ -914,7 +934,7 @@ function settings(body) {
         const n = (k) => Number(f.elements[k].value);
         const r = await api('admin/settings/save', {
           perKm: n('perKm'), minPrice: n('minPrice'), commissionPct: n('commissionPct'), roadFactor: n('roadFactor'), ordersListLimit: n('ordersListLimit'), geofenceMeters: n('geofenceMeters'),
-          maxCancellations: n('maxCancellations'), latePointsLimit: n('latePointsLimit'), minWithdraw: n('minWithdraw'), autoApproveCustomers: f.elements.autoApproveCustomers.checked,
+          maxCancellations: n('maxCancellations'), latePointsLimit: n('latePointsLimit'), minWithdraw: n('minWithdraw'), autoApproveCustomers: f.elements.autoApproveCustomers.checked, instantDriverActivation: f.elements.instantDriverActivation.checked,
           deliveryCode: f.elements.deliveryCode.checked, valueGuardOn: f.elements.valueGuardOn.checked, valueGuardFrom: n('valueGuardFrom'), autoReleaseHours: n('autoReleaseHours'),
           startCode: f.elements.startCode.checked, mismatchCompensation: n('mismatchCompensation'), mismatchMaxPer30d: n('mismatchMaxPer30d'), maxActiveJobs: n('maxActiveJobs'),
           avgSpeedKmh: n('avgSpeedKmh'), deliveryBufferMin: n('deliveryBufferMin'), stallMinutes: n('stallMinutes'),

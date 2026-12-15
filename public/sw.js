@@ -7,7 +7,9 @@ self.addEventListener('push', (event) => {
   let p = {};
   try { p = event.data ? event.data.json() : {}; } catch { p = { title: event.data ? event.data.text() : '' }; }
   const d = p.data || p.notification || p; // FCM بيغلّف الرسالة؛ بنقبل الشكلين
-  event.waitUntil(self.registration.showNotification(d.title || 'اشحنلي', {
+  // الصفحات المفتوحة تتحدّث فوراً بدل ما تستنى دورة التحديث الجاية
+  const wake = self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => list.forEach((c) => c.postMessage({ type: 'ishhanli:push' }))).catch(() => {});
+  event.waitUntil(Promise.all([wake, self.registration.showNotification(d.title || 'اشحنلي', {
     body: d.body || '',
     icon: '/icons/icon-192.png',
     badge: '/icons/icon-192.png',
@@ -16,7 +18,7 @@ self.addEventListener('push', (event) => {
     requireInteraction: d.type === 'new_order' || d.type === 'sos', // طلب جديد/استغاثة: يفضل ظاهر لحد ما حد يتعامل معاه
     vibrate: [200, 100, 200],
     data: { url: d.url || '/' },
-  }));
+  })]));
 });
 
 self.addEventListener('notificationclick', (event) => {

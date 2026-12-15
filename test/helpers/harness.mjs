@@ -1,7 +1,7 @@
 // أداة مشتركة لاختبارات التكامل (Vitest): تشغّل الـAPI الحقيقي (functions/api/[[route]].js) فوق Firestore وهمي في الذاكرة،
 // بتوكنات Firebase موقّعة بمفتاح RSA حقيقي. ولا بيلمس أي قاعدة بيانات حقيقية ولا إنترنت.
 import { webcrypto as crypto } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { onRequest } from '../../functions/api/[[route]].js';
 import { JWKS_URL } from '../../functions/_lib/core.js';
 import { makeFirestore } from '../fake-firestore.mjs';
@@ -52,11 +52,15 @@ export async function boot(extraEnv = {}) {
   return { FS, env, call, raw, idToken, sign, user, restore, keys };
 }
 
+const API_DIR = new URL('../../functions/_lib/api/', import.meta.url);
+/** ملفات مسارات المستخدمين (من غير المساعدات وAPI المواقع المربوطة) */
+export const routeFiles = () => readdirSync(API_DIR).filter((f) => f.endsWith('.js') && !['helpers.js', 'partner-api.js'].includes(f)).sort();
+/** كود الـAPI كله (مدخل التوجيه + كل ملفات المسارات) لاختبارات بتفحص المصدر */
+export const apiSource = () => [new URL('../../functions/api/[[route]].js', import.meta.url), ...readdirSync(API_DIR).sort().map((f) => new URL(f, API_DIR))].map((u) => readFileSync(u, 'utf8')).join('\n');
+
 /** كل أسماء مسارات الـAPI (من الكود نفسه) — عشان مصفوفات الصلاحيات والـfuzz تغطي أي مسار جديد تلقائياً */
 export function routeNames() {
-  const src = readFileSync(new URL('../../functions/api/[[route]].js', import.meta.url), 'utf8');
-  const start = src.indexOf('const ROUTES'); const body = src.slice(start);
   const names = new Set();
-  for (const m of body.matchAll(/^  async (?:'([a-zA-Z0-9/_-]+)'|([a-zA-Z0-9_]+))\(/gm)) names.add(m[1] || m[2]);
+  for (const f of routeFiles()) for (const m of readFileSync(new URL(f, API_DIR), 'utf8').matchAll(/^  async (?:'([a-zA-Z0-9/_-]+)'|([a-zA-Z0-9_]+))\(/gm)) names.add(m[1] || m[2]);
   return [...names];
 }

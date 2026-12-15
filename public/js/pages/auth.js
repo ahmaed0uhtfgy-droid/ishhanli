@@ -157,8 +157,8 @@ export function renderRegister(el, query) {
         }
         if (APP.phoneOTP && !auth.currentUser.phoneNumber) await verifyPhone(String(f.phone.value).replace(/\D/g, ''));
         say('auth.saving');
-        await api('register', body);
-        toast(t('auth.registered'));
+        const reg = await api('register', body);
+        toast(t(reg.status === 'active' && body.role === 'driver' ? 'auth.registeredActive' : 'auth.registered'));
         state.profile = (await api('me')).profile;
         api('auth/login').catch(() => {});
         state.registering = false; window.dispatchEvent(new Event('app:refresh'));

@@ -14,6 +14,7 @@ import { initErrorReporting } from './report.js';
 import { loadLeaflet } from './leaflet-loader.js';
 import { inboxFetch, INBOX_KINDS } from './inbox-sync.js';
 import { gpoll } from './sync.js';
+import { refreshLive } from './poll.js';
 // رسالة الفشل الصادقة: «مفيش اتصال» بس لو الشبكة فعلاً وقعت أو تحميل ملف فشل؛ أي خطأ تاني بيتعرض بكوده عشان نعرف السبب الحقيقي (بدل ما كل حاجة تتسمّى «مفيش اتصال»)
 const netErr = (e) => e?.code === 'network' || /Failed to fetch|dynamically imported|Load failed|NetworkError/i.test(e?.message || ''); // «leaflet» مش من الشبكة: فشل ملف الخريطة بيتعرض برسالته هو مش «مفيش اتصال بالسيرفر»
 const failWhere = (e) => (e?.route ? 'api/' + e.route : String(e?.message || '').match(/\/(?:js|vendor)\/[^\s"')]+/)?.[0] || (navigator.onLine === false ? 'offline' : '')).slice(0, 70);
@@ -25,6 +26,7 @@ window.__bip = null;
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.__bip = e; });
 // الـservice worker بيتسجّل من أول فتحة (مش بس لما السواق يفعّل الإشعارات): عشان التطبيق المثبّت والموقع يتصرّفوا زي بعض (شاشة «مفيش اتصال» + التثبيت على كل المتصفحات). نفس /sw.js اللي push.js بيسجّله (تسجيل مكرر آمن).
 if ('serviceWorker' in navigator) window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); }, { once: true });
+navigator.serviceWorker?.addEventListener?.('message', (e) => { if (e.data?.type === 'ishhanli:push') refreshLive(); });
 (window.requestIdleCallback || ((f) => setTimeout(f, 3000)))(() => import('./install.js').then((m) => m.initInstall()).catch(() => {}));
 // app.css بيتحمّل غير حاجب على الصفحة الرئيسية (الـHTML فيه CSS الحرج)؛ نفعّله أول ما التطبيق يشتغل.
 { const ac = document.getElementById('appcss'); if (ac) ac.media = 'all'; }

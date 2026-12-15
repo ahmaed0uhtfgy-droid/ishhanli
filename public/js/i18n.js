@@ -79,7 +79,6 @@ const ROWS = [
   ['map.navPickup', 'افتح الاستلام في خرائط جوجل', 'Open pickup in Google Maps'],
   ['map.navDropoff', 'افتح التسليم في خرائط جوجل', 'Open drop-off in Google Maps'],
   ['map.driverLeft', 'باقي حوالي {km} كم على الوجهة', 'About {km} km left to the destination'],
-  ['order.payMethod', 'طريقة الدفع', 'Payment method'],
   
 
   ['auth.roleCompany', 'شركة شحن', 'Shipping company'],
@@ -326,7 +325,7 @@ const ROWS = [
   ['order.cancelRefundToast', 'تم الإلغاء وتسجيل طلب الاسترجاع', 'Cancelled and refund requested'],
   ['order.prepaidFixed', 'مدفوع مقدماً — السعر ثابت ({price}). أول سواق يقبله يبدأ التنفيذ فوراً.', 'Prepaid — fixed price ({price}). The first driver to accept starts immediately.'], ['order.acceptPrepaid', 'قبول وابدأ التنفيذ', 'Accept and start'],
   ['refund.title', 'استرجاع المبلغ', 'Refund'], ['refund.pending', 'تم تسجيل طلب استرجاع {amount}. هنحوّل المبلغ على InstaPay قريباً.', 'A refund of {amount} was registered. We will transfer it via InstaPay soon.'], ['refund.paid', 'تم رد {amount} ليك.', '{amount} was refunded to you.'],
-  ['refund.done', 'تم الرد', 'Refunded'], ['refund.wait', 'معلّق', 'Pending'], ['refund.reason.no_driver', 'ماحدش قبل الطلب', 'Nobody accepted the order'], ['refund.reason.cancelled', 'العميل لغى الطلب', 'The customer cancelled'],
+  ['refund.done', 'تم الرد', 'Refunded'], ['refund.wait', 'معلّق', 'Pending'], ['refund.reason.no_driver', 'ماحدش قبل الطلب', 'Nobody accepted the order'], ['refund.reason.cancelled', 'العميل لغى الطلب', 'The customer cancelled'], ['refund.reason.driver_stopped', 'الإدارة لغت الطلب (السواق اتوقف)', 'Support cancelled the order (driver was stopped)'],
   ['new.prepay', 'ادفع مقدماً (طلبك بيظهر للسواقين كطلب مؤكد، ولو ماحدش قبله ترجّع فلوسك)', 'Pay upfront (your order shows as confirmed to drivers; refunded if nobody accepts)'],
   ['new.prepayPax', 'رحلات الركاب بتتدفع مقدماً: طلبك بيظهر للسواقين بعد تأكيد الدفع، ولو ماحدش قبله ترجّع فلوسك.', 'Passenger trips are prepaid: your order appears to drivers after payment is confirmed, and is refunded if nobody accepts.'],
   ['chat.title', 'المحادثة', 'Chat'], ['chat.placeholder', 'اكتب رسالة…', 'Type a message…'], ['chat.send', 'إرسال', 'Send'], ['chat.empty', 'ابدأ المحادثة مع {name}', 'Start the conversation with {name}'],
@@ -404,7 +403,7 @@ const ROWS = [
   // ---------- الأخطاء ----------
   ['err.generic', 'حصل خطأ. جرّب تاني.', 'Something went wrong. Please try again.'], ['err.network', 'مفيش اتصال بالسيرفر. اتأكد من الإنترنت.', 'Cannot reach the server. Check your connection.'],
   ['err.server_error', 'خطأ في السيرفر. جرّب بعد شوية.', 'Server error. Please try again shortly.'], ['err.unauthenticated', 'لازم تسجّل دخول الأول.', 'Please log in first.'], ['err.invalid_token', 'انتهت الجلسة. سجّل دخول تاني.', 'Session expired. Please log in again.'],
-  ['err.forbidden', 'مش مسموح لك بالعملية دي.', 'You are not allowed to do this.'], ['err.no_profile', 'كمّل بيانات التسجيل الأول.', 'Please complete registration first.'], ['err.account_not_active', 'حسابك مش مفعّل للعملية دي.', 'Your account is not active for this action.'],
+  ['err.forbidden', 'مش مسموح لك بالعملية دي.', 'You are not allowed to do this.'], ['err.no_profile', 'كمّل بيانات التسجيل الأول.', 'Please complete registration first.'], ['err.review_pending', 'السحب متاح بعد ما الإدارة تراجع مستنداتك.', 'Withdrawal is available after your documents are reviewed.'], ['err.driver_still_active', 'السواق لسه متفعّل. أوقفه الأول.', 'The driver is still active. Stop him first.'], ['auth.registeredActive', 'تم التسجيل — حسابك اتفعّل', 'Registered — your account is active'], ['err.account_not_active', 'حسابك مش مفعّل للعملية دي.', 'Your account is not active for this action.'],
   ['err.cf_blocked', 'حساب الشركة وصل لحد رسوم الشركات. سدّدوا الرسم من صفحة «رسوم الشركة» عشان ترجعوا تقبلوا طلبات.', 'The company reached the fee limit. Pay the fee from the “Company fee” page to accept orders again.'], ['err.cf_off', 'رسوم الشركات مقفولة.', 'Company fees are off.'], ['err.cf_pending', 'فيه طلب سداد معلّق لسه بيتراجع.', 'A payment is already pending review.'], ['err.cf_conflict', 'العدّاد اتغيّر. حدّثوا الصفحة وجرّبوا تاني.', 'The counter changed. Refresh and try again.'],
   ['err.bad_input', 'راجع البيانات المدخلة.', 'Please check the entered data.'], ['err.bad_id', 'معرّف غير صالح.', 'Invalid identifier.'], ['err.bad_file', 'الصورة المطلوبة ناقصة أو غير صالحة.', 'A required photo is missing or invalid.'], ['err.bad_files', 'عدد الصور غير مسموح.', 'Invalid number of photos.'],
   ['err.bad_image', 'مقدرناش نقرأ الصورة. جرّب صورة تانية.', 'We could not read the image. Try another one.'], ['err.outside_egypt', 'النقطة خارج مصر.', 'The point is outside Egypt.'],
