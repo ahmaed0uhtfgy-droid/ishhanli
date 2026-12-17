@@ -101,3 +101,17 @@ export function missingForActivation(row, settings, review) {
   }
   return out;
 }
+
+/** نوع الصورة في files/upload ← المستندات اللي بتتخزن بيه */
+const UPLOAD_KIND_DOCS = { id: ['idFront'], idBack: ['idBack'], license: ['license'], vehicle: ['vehicleReg'], vehiclePhoto: ['vehiclePhoto'], selfie: ['selfie'] };
+/**
+ * رفع صورة مستند السواق (فرد) بعد التسجيل مقفول: المستند اتقدّم (قيد المراجعة أو مقبول) فمفيش تغيير.
+ * بيتفتح بس لو المستند مرفوض أو مطلوب من الأدمن أو لسه ما اترفعش. الشركة مستثناة (بترفع بنفس الأنواع صور سواقينها في fleet/add،
+ * ومستنداتها هي محمية في driver/doc-upload).
+ */
+export function uploadClosed(row, kind) {
+  const docs = UPLOAD_KIND_DOCS[kind];
+  if (!row || row.role !== 'driver' || row.account_type === 'company' || !docs) return false;
+  let review = null; try { review = JSON.parse(row.docs_review || 'null'); } catch { /* تالف */ }
+  return docs.every((k) => row[REF_FIELD[k]] && !['rejected', 'requested'].includes(review?.[k]?.status));
+}

@@ -1,8 +1,9 @@
 // الطلبات من ناحية العميل والسواق (+ الشات والبلاغات والاستغاثة)
 import { HttpError, newId } from '../core.js';
-import { F, now, rateLimit, rateTake, walletCredit, walletTx, loadOrder, hydrateOrder, orderUpdate, orderOut, auditLog } from '../db.js';
+import { F, now, rateLimit, rateTake, rateTakeMulti, ratePeekMulti, walletCredit, walletTx, loadOrder, hydrateOrder, orderUpdate, orderOut, auditLog } from '../db.js';
 import { loadSettings, distanceKm, calcPrice, calcPassengerPrice, canServe, cancelSplit, haversineM, dueOf, lateKinds, guardOf, cpOn, cpBlocked, fineCredit } from '../logic.js';
 import { ownFiles } from '../files.js';
+import { QUOTA, orderCreateWindows } from '../quotas.js';
 import { notify, dispatchNewOrder, notifyOrderTaken, orderNo } from '../push.js';
 import { isDay, cairoDayRange } from '../day.js';
 import { trustOf } from '../trust.js';
@@ -180,6 +181,7 @@ export default {
     if (cpCount && cpBlocked(u.cpOrders, s)) throw new HttpError(403, 'cp_blocked');
     const key = typeof b.key === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(b.key) ? b.key : null, keyedId = key ? await idemId(c.uid, key) : null;
     if (keyedId) { const dup = await dupOrder(c.env, keyedId, c.uid); if (dup) return dup; } // نفس الطلب اتبعت قبل كده: نرجّع نتيجته من غير ما نعمل طلب تاني
+    if (c.env.API_RATE_DISABLED !== '1') await ratePeekMulti(c.env, 'ord_create', c.uid, orderCreateWindows(u, now()), 'too_many_orders'); // رفض بدري (قراءة واحدة) قبل الشغل التقيل؛ التسجيل الفعلي قبل الـcommit تحت
     const lock = await F.get(c.env, `order_locks/${c.uid}`); // M2: قفل خفيف لكل عميل (مش على مستند المستخدم عشان ما نحرّكش عدّاد users): الـcommit بيكتبه بشرط النسخة/عدم الوجود، فطلبين متزامنين مايعدّوش الحد (10 مفتوحة / نقطة الاستلام) مع بعض
     // M1: الفلترة بالحالة جوه الاستعلام (IN) مش بعد limit:100 عشوائي، فالحد (10) ونقطة الاستلام صح حتى لو العميل عنده مئات الطلبات القديمة
     const mine = await F.query(c.env, 'orders', { eq: { customer_id: c.uid }, inn: { status: ['open', 'accepted', 'payment_review', 'awaiting_payment', 'paid', 'heading_pickup'] }, limit: 100 });
@@ -239,6 +241,7 @@ export default {
       description: trip ? str(b.description ?? '', 0, 500) : str(b.description ?? '', 10, 1000), landmark: str(String(b.landmark ?? '').slice(0, 120), 0, 120), photos, pickup, dropoff, distanceKm: d.km, distanceSource: d.source,
       graceMin, deliveryAt, guard, priceOriginal: price, couponCode: code || null, discount, amountDue, instant: prepay ? true : b.instant !== false, payMode: direct ? 'direct' : prepay ? 'before' : 'after', direct, ...(direct && fineDue > 0 ? { fineDue } : {}), commissionPct: s.commissionPct, ...(cpCount ? { cpCounted: true } : {}), log: [{ ...L(first, c.uid), at: t }],
     };
+    if (c.env.API_RATE_DISABLED !== '1') await rateTakeMulti(c.env, 'ord_create', c.uid, orderCreateWindows(u, now()), 'too_many_orders'); // بيتحسب الطلب بس لو عدّى كل التحققات
     try { await F.run(c.env, [
       F.create(`orders/${id}`, { id, customer_id: c.uid, driver_id: null, status: first, escrow_status: 'none', price, commission: null, driver_net: null, customer_refund: null, scheduled_at: when.getTime(), created_at: t, updated_at: t, version: 1, data: JSON.stringify(data) }),
       F.inc(`daily/${dayKey(t)}`, { n: 1 }, { day: dayKey(t) }), // عدّاد يومي للإحصائيات (من غير ما نقرا كل الطلبات)
@@ -540,6 +543,7 @@ export default {
     const s = await loadSettings(c.env);
     const reason = str(c.body.reason ?? '', 0, 200);
     const asCustomer = o.customerId === c.uid, asDriver = o.driverId === c.uid;
+    if (asCustomer && ['open', 'accepted', 'awaiting_payment', 'paid', 'heading_pickup'].includes(o.status) && c.env.API_RATE_DISABLED !== '1') await rateTake(c.env, 'cust_cancel', c.uid, 86400e3, QUOTA.customerCancel.day, 'too_many_cancels'); // إلغاءات العميل في اليوم (الطلب لازم يكون قابل للإلغاء أصلاً)
     const held = o.escrowStatus === 'held'; // المبلغ محجوز (مدفوع)
     // زيادة عدّاد الإلغاء وتجميد الحساب تلقائياً عند الوصول للحد
     const cancelCount = () => F.inc(`users/${c.uid}`, { cancel_count: 1 }, (me.cancelCount || 0) + 1 >= s.maxCancellations ? { status: 'suspended', status_reason: 'auto_cancellations' } : {});

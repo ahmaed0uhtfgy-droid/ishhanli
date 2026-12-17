@@ -1,9 +1,10 @@
 // الحساب والدخول والإشعارات
 import { HttpError, newId } from '../core.js';
 import { F, STAMP_KINDS, now, rateLimit, rateTake, userOut } from '../db.js';
-import { collectDocs } from '../docs.js';
+import { collectDocs, uploadClosed } from '../docs.js';
 import { loadSettings, effectiveCommissionPct } from '../logic.js';
 import { saveFile, ownFiles } from '../files.js';
+import { QUOTA } from '../quotas.js';
 import { testPush, pushEnabled, renderMsg } from '../push.js';
 import { trustOf } from '../trust.js';
 import { recordError } from '../metrics.js';
@@ -124,6 +125,8 @@ export default {
     const r = await F.get(c.env, `users/${c.uid}`);
     let profile = userOut(r);
     if (await tfaLock(c, r)) profile = { ...profile, role: 'customer' };
+    // صور المستندات (بطاقة، رخصة، مركبة...): وقت التسجيل أو لما الأدمن يرفضها/يطلبها بس. بعد ما تتقدّم أو تتقبل مفيش تغيير
+    if (r && uploadClosed(r, c.body.kind)) throw new HttpError(403, 'upload_closed');
     return { ref: await saveFile(c.env, c.uid, profile, c.body.kind, c.body.data) };
   },
 
@@ -157,7 +160,11 @@ export default {
   async 'push/register'(c) {
     if (!(await F.get(c.env, `users/${c.uid}`))) throw new HttpError(403, 'no_profile');
     const token = str(c.body.token, 20, 4096), ua = (c.request?.headers.get('user-agent') || '').slice(0, 120), h = await sha256hex(token), t = now();
-    await F.run(c.env, [F.patch(`push_tokens/${h}`, { token, uid: c.uid, ua, created_at: t, last_seen: t })]);
+    const had = await F.get(c.env, `push_tokens/${h}`);
+    if (!had || had.uid !== c.uid) { // توكن جديد (مش تحديث لجهاز متسجّل): حد يومي عشان محدش يملّي الجدول
+      if (c.env.API_RATE_DISABLED !== '1') await rateTake(c.env, 'push_new', c.uid, 86400e3, QUOTA.pushNewToken.day, 'too_many_requests');
+    } else if (t - (had.last_seen || 0) < 3600e3) return { ok: true, push: pushEnabled(c.env) }; // اتحدّث من أقل من ساعة: مفيش كتابة
+    await F.run(c.env, [F.patch(`push_tokens/${h}`, { token, uid: c.uid, ua, created_at: had?.uid === c.uid ? (had.created_at || t) : t, last_seen: t })]);
     const mine = (await F.query(c.env, 'push_tokens', { eq: { uid: c.uid }, limit: 50 })).sort(byDesc('last_seen')).slice(5); // 5 أجهزة كحد أقصى للمستخدم
     if (mine.length) await F.run(c.env, mine.map((r) => F.del(`push_tokens/${r._id}`)));
     return { ok: true, push: pushEnabled(c.env) };

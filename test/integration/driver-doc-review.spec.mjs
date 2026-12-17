@@ -8,8 +8,11 @@ const up = async (uid, kind) => { const r = await h.call(uid, 'files/upload', { 
 const setDocs = (driverDocs, companyDocs) => h.FS.put('settings/pricing', { v: JSON.stringify({ ...(driverDocs ? { driverDocs } : {}), ...(companyDocs ? { companyDocs } : {}) }) });
 const KIND = { idFront: ['idRef', 'id'], idBack: ['idBackRef', 'idBack'], license: ['licenseRef', 'license'], vehiclePhoto: ['vehiclePhotoRef', 'vehiclePhoto'], vehicleReg: ['vehicleRegRef', 'vehicle'], selfie: ['selfieRef', 'selfie'] };
 const BASE = ['idFront', 'idBack', 'license', 'vehiclePhoto'];
+// رفع الصور بعد التسجيل مقفول (docs.uploadClosed)، فبنجهّز نسخ احتياطية من كل نوع قبل التسجيل عشان نختبر حرس driver/doc-upload نفسه
+const SPARE = {}; const sp = (uid, kind) => SPARE[`${uid}:${kind}`];
 async function regDriver(kinds = BASE) {
   n += 1; const uid = `rvdrv${n}`;
+  for (const k of ['id', 'idBack', 'license', 'vehiclePhoto']) SPARE[`${uid}:${k}`] = await up(uid, k);
   const b = { role: 'driver', name: 'سواق تجربة', phone: `0102${String(2000000 + n).slice(-7)}`, nationalId: `2900101${String(2000000 + n).slice(-7)}`, vehicleType: 'pickup' };
   for (const k of kinds) b[KIND[k][0]] = await up(uid, KIND[k][1]);
   const r = await h.call(uid, 'register', b); expect(r.status).toBe(200);
@@ -94,13 +97,13 @@ describe('admin/driver-doc: قبول ورفض وطلب', () => {
 
 describe('driver/doc-upload: إعادة رفع السواق', () => {
   it('الصلاحيات: عميل/أدمن/حساب مجهول = 403، سواق banned/rejected = 403', async () => {
-    setDocs(null, null); const d = await regDriver(); const ref = await up(d, 'id');
+    setDocs(null, null); const d = await regDriver(); const ref = sp(d, 'id');
     for (const u of ['cust1', 'admin1', 'ghost1']) expect((await h.call(u, 'driver/doc-upload', { doc: 'idFront', ref })).status, u).toBe(403);
     for (const st of ['banned', 'rejected']) { h.FS.patch(`users/${d}`, { status: st }); expect((await h.call(d, 'driver/doc-upload', { doc: 'idFront', ref })).status, st).toBe(403); }
   });
   it('سواق pending يرفع بديل لمستند مرفوض: المرجع يتغيّر والحالة pending، والأدمن بيتنبّه', async () => {
     const d = await regDriver(); await dec(d, 'idFront', 'reject', { reason: 'مش واضحة' });
-    const ref = await up(d, 'id');
+    const ref = sp(d, 'id');
     expect(h.FS.get(`users/${d}`).status).toBe('pending');
     const r = await h.call(d, 'driver/doc-upload', { doc: 'idFront', ref });
     expect(r.status).toBe(200); expect(h.FS.get(`users/${d}`).id_ref).toBe(ref);
@@ -118,11 +121,12 @@ describe('driver/doc-upload: إعادة رفع السواق', () => {
     expect((await h.call(d2, 'driver/doc-upload', { doc: 'vehiclePhoto', ref: ref2 })).status).toBe(200);
   });
   it('ممنوع استبدال مستند مقبول (409 doc_approved) أو قيد المراجعة (409 doc_under_review)', async () => {
-    const d = await regDriver(); await dec(d, 'license', 'approve');
-    const ref = await up(d, 'license'); const old = h.FS.get(`users/${d}`).license_ref;
-    expect((await h.call(d, 'driver/doc-upload', { doc: 'license', ref })).error).toBe('doc_approved');
-    expect((await h.call(d, 'driver/doc-upload', { doc: 'idFront', ref: await up(d, 'id') })).error).toBe('doc_under_review');
-    expect(h.FS.get(`users/${d}`).license_ref).toBe(old);
+    // الرخصة نفسها مقفولة من files/upload بعد التسجيل (test/integration/license-upload.spec.mjs)، فبنجرّب الحرس ده على بطاقة الوش والظهر
+    const d = await regDriver(); await dec(d, 'idFront', 'approve');
+    const ref = sp(d, 'id'); const old = h.FS.get(`users/${d}`).id_ref;
+    expect((await h.call(d, 'driver/doc-upload', { doc: 'idFront', ref })).error).toBe('doc_approved');
+    expect((await h.call(d, 'driver/doc-upload', { doc: 'idBack', ref: sp(d, 'idBack') })).error).toBe('doc_under_review');
+    expect(h.FS.get(`users/${d}`).id_ref).toBe(old);
   });
   it('مستند مقفول (off) أو مش لنوع الحساب أو اسم غلط = 400', async () => {
     setDocs({ selfie: 'off' }, null); const d = await regDriver(); const ref = await up(d, 'selfie');
@@ -131,7 +135,7 @@ describe('driver/doc-upload: إعادة رفع السواق', () => {
     expect((await h.call(d, 'driver/doc-upload', { doc: 'zzz', ref })).error).toBe('bad_doc');
   });
   it('مرجع غلط الصيغة أو ملف بتاع حد تاني = bad_file', async () => {
-    setDocs({ vehiclePhoto: 'optional' }, null); const d = await regDriver(['idFront', 'idBack', 'license']); const other = await regDriver(); const stolen = await up(other, 'vehiclePhoto');
+    setDocs({ vehiclePhoto: 'optional' }, null); const d = await regDriver(['idFront', 'idBack', 'license']); const other = await regDriver(); const stolen = sp(other, 'vehiclePhoto');
     expect((await h.call(d, 'driver/doc-upload', { doc: 'vehiclePhoto', ref: 'nope' })).error).toBe('bad_file');
     expect((await h.call(d, 'driver/doc-upload', { doc: 'vehiclePhoto', ref: stolen })).error).toBe('bad_file');
     expect(h.FS.get(`users/${d}`).vehicle_photo_ref).toBeNull();

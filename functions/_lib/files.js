@@ -2,6 +2,7 @@
 // فمفيش حاجة محتاجة Cloud Storage (اللي بقى محتاج وسيلة دفع). حد المستند في Firestore = 1MiB.
 import { HttpError, newId } from './core.js';
 import { F, now, rateTake } from './db.js';
+import { QUOTA } from './quotas.js';
 
 export const KINDS = ['id', 'idBack', 'selfie', 'license', 'vehicle', 'vehiclePhoto', 'company', 'cargo', 'handover', 'payment', 'evidence', 'blog']; // blog = صور المقالات العامة (رفع الأدمن بس)
 const SHARED = ['cargo', 'handover', 'vehiclePhoto']; // باقي الأنواع (بطاقة/رخصة/استمارة/إثبات دفع/أدلة النزاع) للمالك والأدمن فقط — أدلة النزاع فيها بيانات حساسة والواجهة بتعرضها للأدمن بس
@@ -18,6 +19,7 @@ export async function saveFile(env, uid, profile, kind, dataUrl) {
   if (!profile && !REG_KINDS.includes(kind)) throw new HttpError(403, 'no_profile');
   if (profile && profile.status !== 'active' && profile.role !== 'admin' && !REG_KINDS.includes(kind)) throw new HttpError(403, 'account_not_active');
   await rateTake(env, 'upload', uid, 3600e3, 30, 'too_many_uploads');
+  if (QUOTA.uploadDay[kind] && env.API_RATE_DISABLED !== '1') await rateTake(env, `up_${kind}`, uid, 86400e3, QUOTA.uploadDay[kind], 'too_many_uploads_day'); // سقف يومي لكل نوع صورة
   const id = newId(), size = b64ToBytes(m[1]).length;
   await F.run(env, [F.create(`files/${id}`, { id, owner: uid, kind, mime: 'image/jpeg', size, created_at: now(), data: m[1] })]);
   return 'fs:' + id;

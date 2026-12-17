@@ -41,6 +41,32 @@ export async function rateLimit(env, kind, uid, windowMs, max, code = 'too_many_
 
 /** نسخة للاستخدام المستقل: بتسجّل المحاولة في commit لوحدها وبتعيد المحاولة عند التعارض (طلبات متوازية شرعية)،
  *  ولو فضل التعارض بعد كذا محاولة بتقفل (429) — الفشل هنا آمن. */
+/**
+ * زي rateLimit بس بأكتر من نافذة في مستند واحد (مثلاً 4 في الساعة و12 في اليوم): قراءة وكتابة واحدة بدل اتنين.
+ * peek=true: بيفحص من غير ما يسجّل (قراءة بس) — للرفض بدري قبل شغل تقيل.
+ */
+export async function rateLimitMulti(env, kind, uid, windows, code = 'too_many_requests', peek = false) {
+  const path = `rl/${kind}_${uid}`, t = now(), longest = Math.max(...windows.map((w) => w[0])), cap = Math.max(...windows.map((w) => w[1]));
+  const r = await F.get(env, path);
+  let recent = []; try { recent = JSON.parse(r?.t || '[]'); } catch { /* تالف => نبدأ من الأول */ }
+  recent = recent.filter((x) => x > t - longest);
+  for (const [ms, max] of windows) if (recent.filter((x) => x > t - ms).length >= max) throw new HttpError(429, code);
+  if (peek) return null;
+  const data = { kind, uid, t: JSON.stringify([...recent, t].slice(-cap)) };
+  return r ? F.set(path, data, r._ut) : F.create(path, data);
+}
+export async function rateTakeMulti(env, kind, uid, windows, code = 'too_many_requests') {
+  for (let i = 0; i < 40; i++) {
+    try { await F.run(env, [await rateLimitMulti(env, kind, uid, windows, code)]); return; }
+    catch (e) {
+      if (!(e instanceof HttpError) || e.status !== 409) throw e;
+      await new Promise((r) => setTimeout(r, 3 + Math.random() * 12 * Math.min(i + 1, 8)));
+    }
+  }
+  throw new HttpError(429, code);
+}
+export const ratePeekMulti = (env, kind, uid, windows, code) => rateLimitMulti(env, kind, uid, windows, code, true);
+
 export async function rateTake(env, kind, uid, windowMs, max, code = 'too_many_requests') {
   // 40 محاولة بتأخير عشوائي متدرّج: ضغطة طلبات متوازية شرعية (20-40 طلب) بتعدّي من غير 429 غلط،
   // وبرضه الحد صارم (مفيش تخطّي)، والفشل بعد كل المحاولات بيقفل (429).
