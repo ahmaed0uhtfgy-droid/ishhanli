@@ -8,6 +8,8 @@ export const twofa = {
   clear: () => { try { sessionStorage.removeItem('sf2fa'); } catch { /* ignore */ } },
 };
 
+const API_TIMEOUT_MS = 45000; // أطول من رفع صورة (~0.9MB) على نت بطيء
+
 /** استدعاء API السيرفر (Cloudflare Pages Functions + D1) مع Firebase ID Token */
 export async function api(route, body = {}) {
   const user = auth.currentUser;
@@ -17,7 +19,7 @@ export async function api(route, body = {}) {
   let r, payload;
   try { payload = JSON.stringify(body); } catch { const e = new Error('bad_request_body'); e.code = 'bad_request_body'; throw e; } // خطأ في بيانات الطلب نفسها مش في الشبكة
   try {
-    r = await fetch('/api/' + route, { method: 'POST', headers, body: payload });
+    r = await fetch('/api/' + route, { method: 'POST', headers, body: payload, ...(typeof AbortSignal?.timeout === 'function' ? { signal: AbortSignal.timeout(API_TIMEOUT_MS) } : {}) }); // مهلة: طلب معلّق على نت ضعيف كان بيسيب الشاشة مستنية للأبد
   } catch { const e = new Error('network'); e.code = 'network'; e.route = route; throw e; } // اسم المسار اللي فشل بيظهر في الرسالة عشان نعرف السبب
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {

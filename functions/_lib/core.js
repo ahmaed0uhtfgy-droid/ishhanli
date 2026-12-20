@@ -21,7 +21,7 @@ async function verifyKey(kid) {
   // kid مجهول ما يعيدش الجلب إلا مرة كل 60 ثانية: بدونها أي حد يقدر يبعت توكنات بـ kid عشوائي ويغرق السيرفر/جوجل بطلبات جلب
   if (!jwks.keys || Date.now() > jwks.exp || (!jwks.keys[kid] && Date.now() - jwks.last > 60e3)) {
     jwks.last = Date.now();
-    const r = await fetch(JWKS_URL);
+    const r = await fetch(JWKS_URL, { signal: AbortSignal.timeout(10000) });
     if (!r.ok) throw new HttpError(500, 'jwks_fetch_failed');
     const { keys } = await r.json();
     const map = {};

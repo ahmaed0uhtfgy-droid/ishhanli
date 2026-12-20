@@ -31,6 +31,7 @@ export async function googleToken(env, scope) {
   const r = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${unsigned}.${b64u(sig)}` }),
+    signal: AbortSignal.timeout(10000),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.access_token) { console.error('google_oauth_failed', r.status, j?.error); throw new HttpError(500, 'google_oauth_failed'); }

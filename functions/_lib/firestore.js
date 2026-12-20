@@ -65,7 +65,7 @@ async function call(env, method, url, body, what) {
   // القراءات (idempotent) بتتعاد مرة لو الشبكة وقعت أو Firestore رجّع 5xx عابر. الكتابة (commit) ما بتتعادش هنا: ممكن تكون اتنفّذت.
   for (let attempt = 0; ; attempt++) {
     let res;
-    try { res = await fetch(url, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); }
+    try { res = await fetch(url, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(what === 'commit' ? 20000 : 12000) }); } // مهلة: بدونها طلب Firestore المعلّق بيفضل مستني للأبد
     catch (e) { if (what !== 'commit' && attempt < 1) { await sleep(jitter(80, 250)); continue; } throw e; }
     if (!res.ok) { if (what !== 'commit' && attempt < 1 && TRANSIENT.has(res.status)) { await sleep(jitter(80, 250)); continue; } throw await failure(res, what); }
     return res.json();
@@ -78,7 +78,7 @@ export async function get(env, path) {
   const token = await googleToken(env, SCOPE);
   let res;
   for (let attempt = 0; ; attempt++) {
-    try { res = await fetch(`${docsUrl(env)}/${urlPath(path)}`, { headers: { Authorization: `Bearer ${token}` } }); }
+    try { res = await fetch(`${docsUrl(env)}/${urlPath(path)}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(12000) }); }
     catch (e) { if (attempt < 1) { await sleep(jitter(80, 250)); continue; } throw e; }
     if (!res.ok && res.status !== 404 && attempt < 1 && TRANSIENT.has(res.status)) { await sleep(jitter(80, 250)); continue; }
     break;
