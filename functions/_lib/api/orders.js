@@ -9,6 +9,25 @@ import { isDay, cairoDayRange } from '../day.js';
 import { trustOf } from '../trust.js';
 import { str, idemId, dupOrder, int, docId, uidOf, fileRef, fileRefs, point, L, offerKey, codOf, codGate, dcGate, cfGate, cfCount, cfNotifyCrossed, dcCount, dcSlot, dcNotifyCrossed, fineOn, curFine, driverLoc, radiusGate, dcRefKey, byDesc, sha256hex, dayKey, need, needCompany, viewer, REPORT_REASONS, CHAT_OPEN, ACTIVE, NEXT, codeNeeded, deliveryCodeOf, safeEq, releaseStmts, directDoneStmts, dcNotifyLimit, manifestHash, ACTIVE_JOB, activeJobsOf, driverSlot, bg, normCode, collectedOf, applyCoupon, refundInsert, afterRefundRequest, expireOrder, sweepExpired, claimStmt, toAdmins, rewardReferral } from './helpers.js';
 
+// أحدث N طلب: بيجرّب الترتيب في Firestore (محتاج فهرس مركّب)، ولو الفهرس لسه ما اتعملش بيرجع للسلوك القديم (عيّنة بالمعرّف) ومابيعيدش المحاولة قبل 5 دقايق.
+// من غير الترتيب كان العميل/الشركة اللي عنده أكتر من الحد بيفقد أحدث طلباته. الفهارس المطلوبة: orders (customer_id ↑ + created_at ↓)، (driver_id ↑ + updated_at ↓)، (status ↑ + created_at ↓).
+let orderedDownAt = 0;
+export async function newestFirst(env, eq, cap, field) {
+  if (Date.now() - orderedDownAt > 300000) {
+    try { return await F.query(env, 'orders', { eq, order: [field, 'desc'], limit: cap }); }
+    catch (e) { orderedDownAt = Date.now(); console.warn('ordered_query_needs_index', field, e?.message || e); }
+  }
+  return F.query(env, 'orders', { eq, limit: cap });
+}
+
+// آخر موقع مباشر وصل للسيرفر من السواق (لو أحدث من 90 ثانية) — بنقارن بيه موقع «وصلت»/«العميل مش موجود» عشان موقع مزوّر في الطلب لوحده مايكفيش.
+// مفيش موقع حديث = مش قادرين نتأكد (مش رفض): مايتحسبش «موثّق» ومايجمّدش حساب العميل.
+async function freshLive(env, o) {
+  const l = await F.get(env, `live_locations/${o.id}`);
+  return l && typeof l.at === 'number' && l.at > now() - 90000 ? { lat: l.lat, lng: l.lng } : null;
+}
+const liveSlackM = (s) => Math.max(Number(s.geofenceMeters) || 0, 100) * 3;
+
 export default {
 
   // ---------- عرض سعر ----------
@@ -73,11 +92,11 @@ export default {
       etag = tag;
       if (c.body.etag === tag && !openMine) return { notModified: true };
     }
-    if (mine) rows = (await F.query(c.env, 'orders', { eq: { customer_id: c.uid }, limit: cap })).sort(byDesc('created_at'));
+    if (mine) rows = (await newestFirst(c.env, { customer_id: c.uid }, cap, 'created_at')).sort(byDesc('created_at'));
     else if (u.role === 'driver') {
       rows = c.body.scope === 'mine'
-        ? (await F.query(c.env, 'orders', { eq: { driver_id: c.uid }, limit: cap })).sort(byDesc('updated_at'))
-        : (await F.query(c.env, 'orders', { eq: { status: 'open' }, limit: cap })).sort(byDesc('created_at'));
+        ? (await newestFirst(c.env, { driver_id: c.uid }, cap, 'updated_at')).sort(byDesc('updated_at'))
+        : (await newestFirst(c.env, { status: 'open' }, cap, 'created_at')).sort(byDesc('created_at'));
     } else {
       const status = c.body.status ? String(c.body.status) : null, lim = String(c.body.q ?? '').trim() ? 300 : int(c.body.limit ?? 200, 1, 300); // مع البحث بنفحص آخر 300 طلب
       const from = isDay(c.body.from) ? cairoDayRange(c.body.from).start : 0, to = isDay(c.body.to) ? cairoDayRange(c.body.to).end : 0;
@@ -704,8 +723,10 @@ export default {
     if (o.arrivedAt) return { ok: true, arrivedAt: o.arrivedAt };
     const loc = point(c.body.loc, false);
     if (s.geofenceMeters > 0 && haversineM(loc, o.pickup) > s.geofenceMeters) throw new HttpError(403, 'too_far');
+    const lv = await freshLive(c.env, o);
+    if (lv && haversineM(loc, lv) > liveSlackM(s)) throw new HttpError(403, 'location_mismatch'); // الموقع المبعوت مش متطابق مع موقعه المباشر
     const t = now();
-    await F.run(c.env, orderUpdate(c.env, o, { arrivedAt: t, arrivedLoc: { lat: loc.lat, lng: loc.lng } }, L(o.status, c.uid, { note: 'arrived', lat: loc.lat, lng: loc.lng })));
+    await F.run(c.env, orderUpdate(c.env, o, { arrivedAt: t, arrivedLoc: { lat: loc.lat, lng: loc.lng }, arrivedVerified: !!lv }, L(o.status, c.uid, { note: 'arrived', lat: loc.lat, lng: loc.lng })));
     bg(c, notify(c.env, [o.customerId], 'driver_arrived', { no: orderNo(o.id) }, { url: `/#/order/${o.id}` }));
     return { ok: true, arrivedAt: t };
   },
@@ -749,12 +770,15 @@ export default {
     if (!['paid', 'heading_pickup'].includes(o.status)) throw new HttpError(409, 'bad_state');
     if (!o.arrivedAt) throw new HttpError(409, 'not_arrived');
     if (o.arrivedAt + s.fineWaitMin * 60000 > now()) throw new HttpError(409, 'wait_more');
+    const lv = await freshLive(c.env, o);
+    if (lv && haversineM(lv, o.pickup) > liveSlackM(s)) throw new HttpError(409, 'left_pickup'); // السواق سايب نقطة الاستلام
     const cu = await F.get(c.env, `users/${o.customerId}`);
     const r = await claimStmt(c.env, o, 'no_show', s.fineArrivedAmount, s);
     if (r.limited) throw new HttpError(429, 'claims_limit');
     const stmts = [
       ...orderUpdate(c.env, o, { status: 'cancelled', cancelledBy: 'customer', cancelReason: 'no_show', noShow: true }, L('cancelled', c.uid, { note: 'no_show' })),
-      F.inc(`users/${o.customerId}`, { cancel_count: 1 }, (cu?.cancel_count || 0) + 1 >= s.maxCancellations ? { status: 'suspended', status_reason: 'auto_cancellations' } : {}),
+      // التجميد التلقائي بس لو وصول السواق كان موثّق بموقعه المباشر؛ بلاغ من غير توثيق بيزوّد العدّاد من غير ما يجمّد الحساب (الإلغاء مابيترجعش)
+      F.inc(`users/${o.customerId}`, { cancel_count: 1 }, o.arrivedVerified === true && (cu?.cancel_count || 0) + 1 >= s.maxCancellations ? { status: 'suspended', status_reason: 'auto_cancellations' } : {}),
     ];
     if (r.stmt) stmts.push(r.stmt);
     await F.run(c.env, stmts);

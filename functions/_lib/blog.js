@@ -48,7 +48,7 @@ export function mdToHtml(md, { images = [], video = '', title = '' } = {}) {
     const line = line0.trim();
     if (!line) { close(); continue; }
     let m;
-    if ((m = /^\[\[img:(\d+)\]\]$/.exec(line))) { close(); const im = images[Number(m[1]) - 1]; if (im) out.push(`<figure class="blog-fig"><img src="/blog/img/${esc(im.id)}" alt="${esc(im.alt || '')}" loading="lazy" decoding="async">${im.alt ? `<figcaption>${esc(im.alt)}</figcaption>` : ''}</figure>`); continue; }
+    if ((m = /^\[\[img:(\d+)\]\]$/.exec(line))) { close(); const im = images[Number(m[1]) - 1]; if (im) out.push(`<figure class="blog-fig"><img src="/blog/img/${esc(im.id)}" alt="${esc(im.alt || '')}" width="1200" height="630" loading="lazy" decoding="async">${im.alt ? `<figcaption>${esc(im.alt)}</figcaption>` : ''}</figure>`); continue; }
     if (line === '[[video]]') { close(); if (video) out.push(videoHtml(video, title)); continue; }
     if ((m = /^(#{1,2})\s+(.+)$/.exec(line))) { close(); out.push(`<h2>${inline(m[2])}</h2>`); continue; }
     if ((m = /^#{3,4}\s+(.+)$/.exec(line))) { close(); out.push(`<h3>${inline(m[1])}</h3>`); continue; }
@@ -331,7 +331,7 @@ export function articleContent(a0, related = []) {
   const html = mdToHtml(a.body, { images: a.images || [], video: a.video, title: a.title });
   const hasVideoToken = /\[\[video\]\]/.test(a.body);
   const body = `<article class="blog-art"><p class="blog-meta">${esc(dateAr(a.publishedAt))}</p>
-${hero && !usedImg ? `<figure class="blog-fig"><img src="/blog/img/${esc(hero.id)}" alt="${esc(hero.alt || a.title)}" decoding="async"></figure>` : ''}
+${hero && !usedImg ? `<figure class="blog-fig"><img src="/blog/img/${esc(hero.id)}" alt="${esc(hero.alt || a.title)}" width="1200" height="630" fetchpriority="high" decoding="async"></figure>` : ''}
 ${html}
 ${a.video && !hasVideoToken ? videoHtml(a.video, a.title) : ''}
 ${related.length ? `<h2>اقرأ كمان</h2><ul class="blog-rel">${related.map((r) => `<li><a href="${blogPath(r)}">${esc(resolveSite(r.title))}</a></li>`).join('')}</ul>` : ''}

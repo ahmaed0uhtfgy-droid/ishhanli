@@ -10,7 +10,7 @@ export const twofa = {
 
 const API_TIMEOUT_MS = 45000; // أطول من رفع صورة (~0.9MB) على نت بطيء
 
-/** استدعاء API السيرفر (Cloudflare Pages Functions + D1) مع Firebase ID Token */
+/** استدعاء API السيرفر (Cloudflare Pages Functions + Firestore) مع Firebase ID Token */
 export async function api(route, body = {}) {
   const user = auth.currentUser;
   if (!user) { const e = new Error('unauthenticated'); e.code = 'unauthenticated'; throw e; }

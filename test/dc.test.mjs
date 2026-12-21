@@ -465,6 +465,32 @@ FS.patch('users/cF', { cancel_count: 0 });
   check('لسه مفيش غرامة ولا تعويض (في مهلة التسوية)', !U('cF').fine_due && !U('drvFF').dc_credit);
   await bad('مطالبة تانية على نفس الطلب', call('drvFF', 'orders/noshow', { orderId: id }, eS), 409); }
 
+// -- التحقق من الموقع المباشر: تزوير «وصلت» + منع التجميد من بلاغ غير موثّق --
+clearFines(); FS.patch('users/cF', { cancel_count: 0, status: 'active' });
+{ const id = (await mk()).id; setPrice(id, 100);
+  await ok('سواق يقبل', call('drvFF', 'orders/accept', { orderId: id }, eS));
+  FS.put(`live_locations/${id}`, { order_id: id, lat: FAR.lat, lng: FAR.lng, at: Date.now() });
+  await bad('وصلت بموقع مزوّر (موقعه المباشر بعيد)', call('drvFF', 'orders/arrived', { orderId: id, loc: CAIRO }, eS), 403, 'location_mismatch');
+  FS.put(`live_locations/${id}`, { order_id: id, lat: CAIRO.lat, lng: CAIRO.lng, at: Date.now() });
+  await ok('وصلت والموقع المباشر متطابق', call('drvFF', 'orders/arrived', { orderId: id, loc: CAIRO }, eS));
+  check('الوصول اتسجّل كموثّق', dataOf(id).arrivedVerified === true);
+  back(id, { arrivedAt: Date.now() - 11 * 60000 });
+  FS.put(`live_locations/${id}`, { order_id: id, lat: FAR.lat, lng: FAR.lng, at: Date.now() });
+  await bad('السواق سايب نقطة الاستلام', call('drvFF', 'orders/noshow', { orderId: id }, eS), 409, 'left_pickup');
+  FS.put(`live_locations/${id}`, { order_id: id, lat: CAIRO.lat, lng: CAIRO.lng, at: Date.now() });
+  FS.patch('users/cF', { cancel_count: 4 });
+  await ok('عدم حضور موثّق', call('drvFF', 'orders/noshow', { orderId: id }, eS));
+  check('الوصول الموثّق + وصل الحد = تجميد تلقائي', U('cF').status === 'suspended' && U('cF').cancel_count === 5); }
+clearFines(); FS.patch('users/cF', { cancel_count: 4, status: 'active' });
+{ const id = (await mk()).id; setPrice(id, 100);
+  await ok('سواق يقبل', call('drvFF', 'orders/accept', { orderId: id }, eS));
+  await ok('وصلت (من غير موقع مباشر حديث)', call('drvFF', 'orders/arrived', { orderId: id, loc: CAIRO }, eS));
+  check('الوصول غير موثّق', dataOf(id).arrivedVerified === false);
+  back(id, { arrivedAt: Date.now() - 11 * 60000 });
+  await ok('عدم حضور غير موثّق', call('drvFF', 'orders/noshow', { orderId: id }, eS));
+  check('العدّاد زاد من غير تجميد', U('cF').cancel_count === 5 && U('cF').status === 'active'); }
+FS.patch('users/cF', { cancel_count: 0, status: 'active' });
+
 // -- التسوية المباشرة: العميل عوّض السواق --
 clearFines();
 { const id = await noShow('drvFF');

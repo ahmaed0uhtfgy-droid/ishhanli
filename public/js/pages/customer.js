@@ -240,7 +240,7 @@ export function renderNewOrder(el) {
     urls.forEach(URL.revokeObjectURL);
     const files = [...f.photos.files].slice(0, 5);
     urls = files.map((x) => URL.createObjectURL(x));
-    render($('#previews', el), html`${urls.map((u) => html`<img src="${u}" alt="">`)}`);
+    render($('#previews', el), html`${urls.map((u) => html`<img src="${u}" alt="" width="96" height="96" loading="lazy" decoding="async">`)}`);
   });
 
   const idemKey = crypto.randomUUID().replace(/-/g, ''); // مفتاح منع تكرار الطلب: ضغطة مرتين أو إعادة محاولة بنفس المفتاح = نفس الطلب

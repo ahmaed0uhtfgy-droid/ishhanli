@@ -1,6 +1,6 @@
 // مساعدات مشتركة بين مسارات الـAPI (تحقق المدخلات، الصلاحيات، الفلوس، الطلبات). أي تعديل هنا بيأثر على أكتر من ملف.
 import { HttpError } from '../core.js';
-import { F, now, rateTake, walletCredit, walletTx, userOut, loadOrder, hydrateOrder, orderUpdate } from '../db.js';
+import { F, now, rateTake, rateTakeMem, walletCredit, walletTx, userOut, loadOrder, hydrateOrder, orderUpdate } from '../db.js';
 import { totpMatch, openSecret } from '../totp.js';
 import { loadSettings, effectiveCommissionPct, couponDiscount, haversineM, split, lateKinds, codStatements, codBlocked, cfOn, cfBlocked, cfDue, dcBlocked, dcPayable, dcFeesOn, dcFixedFee, kmFeeOf, vehicleOfSize, fineCredit } from '../logic.js';
 import { sweepOrphanFiles } from '../files.js';
@@ -381,7 +381,9 @@ export async function publicTrack(request, env) {
     const raw = await request.text(); if (raw.length > 300) return out(413, { error: 'too_large' });
     let t = ''; try { t = String(JSON.parse(raw || '{}').t ?? ''); } catch { /* ignore */ }
     if (!/^[A-Za-z0-9_-]{32}$/.test(t)) return out(404, { error: 'not_found' }); // رمز بشكل غلط: رد فوري من غير ما نلمس Firestore (الحد ده كان بيكتب مستند لكل طلب عشوائي)
-    await rateTake(env, 'trk', (await sha256hex('ip:' + (request.headers.get('CF-Connecting-IP') || 'local'))).slice(0, 24), 60000, 30, 'too_many_requests');
+    const ipH = (await sha256hex('ip:' + (request.headers.get('CF-Connecting-IP') || 'local'))).slice(0, 24);
+    rateTakeMem('trk:' + ipH, 60000, 60, 'too_many_requests'); // حد خفيف في الذاكرة الأول: الطلبات الزايدة بتترفض من غير أي عملية Firestore
+    await rateTake(env, 'trk', ipH, 60000, 30, 'too_many_requests');
     const sh = await F.get(env, `shares/${await sha256hex(t)}`);
     if (!sh || sh.revoked || sh.expires_at < now()) return out(404, { error: 'not_found' });
     const o = await loadOrder(env, sh.order_id).catch(() => null);
@@ -468,6 +470,7 @@ export const partnerKeyNew = (siteId) => { const b = crypto.getRandomValues(new 
 export const partnerAuth = async (env, request) => {
   const m = /^([A-Za-z0-9]{10,40})\.([A-Za-z0-9]{32,64})$/.exec((request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, ''));
   if (!m) throw new HttpError(401, 'unauthenticated');
+  rateTakeMem('pk:' + (await sha256hex('ip:' + (request.headers.get('CF-Connecting-IP') || 'local'))).slice(0, 24), 60000, 60, 'too_many_requests'); // محاولات مفتاح غلط ما توصلش لـ Firestore بلا حد
   const site = await F.get(env, `partner_sites/${m[1]}`);
   if (!site || site.enabled !== true || (await sha256hex(m[2])) !== site.key_hash) throw new HttpError(401, 'unauthenticated');
   await rateTake(env, 'partner', site.id, 60000, 120, 'too_many_requests');

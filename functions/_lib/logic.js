@@ -76,7 +76,6 @@ export const DEFAULTS = {
   codBlockScope: 'cod',    // 'cod' = السواق المتأخر ما ياخدش طلبات دفع عند الاستلام جديدة بس · 'all' = ما ياخدش أي طلبات
   // نظام الدفع المباشر + عمولة المنصة (مقفول افتراضياً = نظام الضمان القديم زي ما هو). لما الأدمن يفعّله: العميل بيدفع للسواق مباشرة، والمنصة بتسجّل كل شحنة ناجحة،
   // ولما إجمالي مكسب السواق (غير المسدَّد) يوصل للحد بيتوقف عن قبول طلبات جديدة لحد ما يسدّد نسبة المنصة (محفظة/إنستا باي + صورة التحويل + تأكيد الأدمن). نسبة 0 = من غير عمولة.
-  adminShowLegacy: false, // إظهار تبويبات نظام الضمان القديم (الدفعات/السحب/النزاعات/الاسترداد/COD) في الأدمن وهو مقفول
   // رسوم شركات الشحن (cf): الأدمن بيحدد كل حاجة (تشغيل، نوع الرسم ثابت/نسبة، قيمته، والحد). مقفول لحد ما الأدمن يفعّله.
   cfEnabled: false, cfType: 'fixed', cfValue: 0, cfLimit: 0,
   dcEnabled: true, dcPct: 2, dcLimit: 1000, dcLimitOrders: 0, dcPerOrder: 0, cpEnabled: false, cpOrders: 10, cpFee: 50, dcPay: { wallet: '', walletName: '' }, // الدفع المباشر هو النظام الأساسي. نظام الضمان القديم مقفول ومخفي (الأدمن يرجّعه من الإعدادات > نظام الدفع)
@@ -181,7 +180,6 @@ export async function loadSettings(env) {
     codEnabled: d.codEnabled === true && !(d.dcEnabled === undefined ? D.dcEnabled : d.dcEnabled === true), codCommissionPct: Math.round(num(d.codCommissionPct, D.codCommissionPct, 0, 30) * 10) / 10,
     codPeriodDays: Math.floor(num(d.codPeriodDays, D.codPeriodDays, 1, 31)), codGraceDays: Math.floor(num(d.codGraceDays, D.codGraceDays, 0, 30)),
     codMaxAmount: Math.floor(num(d.codMaxAmount, D.codMaxAmount, 100, 1000000)), codBlockScope: d.codBlockScope === 'all' ? 'all' : 'cod',
-    adminShowLegacy: d.adminShowLegacy === true,
     cfEnabled: d.cfEnabled === true, cfType: d.cfType === 'percent' ? 'percent' : 'fixed', cfValue: Math.round(num(d.cfValue, 0, 0, d.cfType === 'percent' ? 100 : 1e8) * 100) / 100, cfLimit: Math.floor(num(d.cfLimit, 0, 0, 1e8)),
     dcEnabled: d.dcEnabled === undefined ? D.dcEnabled : d.dcEnabled === true, dcPct: Math.round(num(d.dcPct, D.dcPct, 0, 50) * 10) / 10, dcLimit: Math.floor(num(d.dcLimit, D.dcLimit, 1, 1e8)), dcLimitOrders: Math.floor(num(d.dcLimitOrders, 0, 0, 100000)), dcPerOrder: Math.round(num(d.dcPerOrder, 0, 0, 10000)), cpEnabled: d.cpEnabled === true, cpOrders: Math.floor(num(d.cpOrders, 10, 1, 100000)), cpFee: Math.round(num(d.cpFee, 50, 0, 100000)),
     finesEnabled: d.finesEnabled === true, fineFreeCancelMin: Math.floor(num(d.fineFreeCancelMin, D.fineFreeCancelMin, 0, 1440)), fineWaitMin: Math.floor(num(d.fineWaitMin, D.fineWaitMin, 0, 1440)),
@@ -333,7 +331,6 @@ export function sanitizeSettings(b) {
     codEnabled: b.codEnabled === true && b.dcEnabled !== true, codCommissionPct: Math.round(n(b.codCommissionPct ?? DEFAULTS.codCommissionPct, 0, 30) * 10) / 10,
     codPeriodDays: Math.floor(n(b.codPeriodDays ?? DEFAULTS.codPeriodDays, 1, 31)), codGraceDays: Math.floor(n(b.codGraceDays ?? DEFAULTS.codGraceDays, 0, 30)),
     codMaxAmount: Math.floor(n(b.codMaxAmount ?? DEFAULTS.codMaxAmount, 100, 1000000)), codBlockScope: b.codBlockScope === 'all' ? 'all' : 'cod',
-    adminShowLegacy: b.adminShowLegacy === true,
     cfEnabled: b.cfEnabled === true, cfType: b.cfType === 'percent' ? 'percent' : 'fixed', cfValue: Math.round(n(b.cfValue ?? 0, 0, b.cfType === 'percent' ? 100 : 1e8) * 100) / 100, cfLimit: Math.floor(n(b.cfLimit ?? 0, 0, 1e8)),
     dcEnabled: b.dcEnabled === true, dcPct: Math.round(n(b.dcPct ?? DEFAULTS.dcPct, 0, 50) * 10) / 10, dcLimit: Math.floor(n(b.dcLimit ?? DEFAULTS.dcLimit, 1, 1e8)), dcLimitOrders: Math.floor(n(b.dcLimitOrders ?? 0, 0, 100000)), dcPerOrder: Math.round(n(b.dcPerOrder ?? 0, 0, 10000)), cpEnabled: b.cpEnabled === true, cpOrders: Math.floor(n(b.cpOrders ?? 10, 1, 100000)), cpFee: Math.round(n(b.cpFee ?? 50, 0, 100000)),
     finesEnabled: b.finesEnabled === true, fineFreeCancelMin: Math.floor(n(b.fineFreeCancelMin ?? DEFAULTS.fineFreeCancelMin, 0, 1440)), fineWaitMin: Math.floor(n(b.fineWaitMin ?? DEFAULTS.fineWaitMin, 0, 1440)),
