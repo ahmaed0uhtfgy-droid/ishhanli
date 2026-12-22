@@ -27,6 +27,14 @@ async function hmacSha1(keyBytes, msgBytes) {
   return new Uint8Array(await crypto.subtle.sign('HMAC', key, msgBytes));
 }
 
+/** الكود كأرقام إنجليزي بس: بيحوّل الأرقام العربية (٠-٩) والفارسية (۰-۹) لإنجليزي وبيشيل أي حاجة تانية (مسافات/شرطات) — لوحات المفاتيح العربي بتكتب ٤٨٢٩١٣ */
+export function normDigits(code) {
+  return String(code || '')
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/\D/g, '');
+}
+
 /** كود TOTP لعدّاد معيّن (6 أرقام) */
 export async function totpCode(secret, counter) {
   const key = b32decode(secret);
@@ -41,7 +49,7 @@ export async function totpCode(secret, counter) {
 
 /** التحقق من الكود بمقارنة ثابتة الوقت + سماح بنافذة ±window خطوة (30 ثانية) */
 export async function verifyTotp(secret, code, window = 1, step = 30) {
-  const c = String(code || '').replace(/\D/g, '');
+  const c = normDigits(code);
   if (!secret || c.length !== 6) return false;
   const counter = Math.floor(Date.now() / 1000 / step);
   let ok = false;
@@ -57,7 +65,7 @@ export async function verifyTotp(secret, code, window = 1, step = 30) {
 
 /** زي verifyTotp لكن بيرجّع العدّاد (رقم الخطوة) اللي طابق، أو null — بيتستخدم لمنع إعادة استخدام نفس الكود (replay) */
 export async function totpMatch(secret, code, window = 1, step = 30) {
-  const c = String(code || '').replace(/\D/g, '');
+  const c = normDigits(code);
   if (!secret || c.length !== 6) return null;
   const counter = Math.floor(Date.now() / 1000 / step);
   let hit = null;
