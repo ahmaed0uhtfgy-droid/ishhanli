@@ -145,13 +145,7 @@ export const dayKey = (t) => new Date(t + 2 * 3600e3).toISOString().slice(0, 10)
 // ---------- المستخدم الحالي ----------
 /** أدمن من غير جلسة تحقق بخطوتين سارية؟ بيرجّع كود الرفض، وإلا null.
  *  REQUIRE_ADMIN_2FA=1 (متغيّر Cloudflare): الأدمن لازم يفعّل التحقق بخطوتين قبل أي صلاحية إدارة. */
-export async function tfaLock(c, r) {
-  if (r?.role !== 'admin') return null;
-  if (!r.totp_enabled) return c.env.REQUIRE_ADMIN_2FA === '1' ? 'totp_setup_required' : null;
-  const tk = tfaToken(c.request?.headers?.get('x-2fa'));
-  const s = tk ? await F.get(c.env, `admin_2fa/${tk}`) : null;
-  return !s || s.uid !== c.uid || Number(s.exp || 0) < now() ? 'totp_required' : null;
-}
+export async function tfaLock() { return null; } // التحقق بخطوتين اتشال من المشروع: مفيش قفل على الأدمن
 export async function need(c, roles, opts = {}) {
   const r = await F.get(c.env, `users/${c.uid}`);
   if (!r) throw new HttpError(403, 'no_profile');

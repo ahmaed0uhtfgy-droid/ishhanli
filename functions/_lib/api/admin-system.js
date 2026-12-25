@@ -50,62 +50,6 @@ export default {
     };
   },
 
-  // ---------- التحقق بخطوتين للأدمن (TOTP) ----------
-  async 'admin/2fa/status'(c) {
-    await need(c, ['admin'], { skip2fa: true });
-    const u = await F.get(c.env, `users/${c.uid}`);
-    const tk = tfaToken(c.request?.headers?.get('x-2fa'));
-    const s = tk ? await F.get(c.env, `admin_2fa/${tk}`) : null;
-    return { enabled: !!u?.totp_enabled, required: c.env.REQUIRE_ADMIN_2FA === '1', verified: !!(s && s.uid === c.uid && Number(s.exp || 0) > now()) };
-  },
-  async 'admin/2fa/setup'(c) {
-    // لو الـ2FA مفعّل بالفعل لازم جلسة 2FA سارية قبل ما يتغيّر السر — وإلا أي حد معاه الباسورد بس يقدر يعطّل الحماية
-    const u = await F.get(c.env, `users/${c.uid}`);
-    await need(c, ['admin'], { skip2fa: !u?.totp_enabled });
-    const secret = randomBase32(32);
-    await F.run(c.env, [...(await tfaSessionDels(c.env, c.uid, true)), F.patch(`users/${c.uid}`, { totp_secret: await sealSecret(c.env, secret), totp_enabled: false, totp_last: 0, totp_setup_at: now(), updated_at: now() }, u?._ut)]);
-    return { secret, otpauth: otpauthURL(secret, u?.email || c.uid) };
-  },
-  async 'admin/2fa/enable'(c) {
-    const admin = await need(c, ['admin'], { skip2fa: true });
-    const u = await F.get(c.env, `users/${c.uid}`);
-    if (!u?.totp_secret) throw new HttpError(400, 'totp_no_setup');
-    await totpGate(c);
-    const k = await totpUse(c.env, u, c.body.code);
-    await F.run(c.env, [
-      F.patch(`users/${c.uid}`, { totp_enabled: true, totp_enabled_at: now(), totp_last: k, updated_at: now() }, u._ut),
-      auditLog(admin, 'admin.2fa.enable', { targetType: 'user', targetId: c.uid }),
-    ]);
-    return { ok: true, enabled: true };
-  },
-  async 'admin/2fa/disable'(c) {
-    const admin = await need(c, ['admin'], { skip2fa: true });
-    const u = await F.get(c.env, `users/${c.uid}`);
-    if (!u?.totp_enabled) throw new HttpError(400, 'totp_not_enabled');
-    await totpGate(c);
-    await totpUse(c.env, u, c.body.code);
-    await F.run(c.env, [
-      ...(await tfaSessionDels(c.env, c.uid, true)), // M7: تعطيل الـ2FA بيلغي كل جلساته
-      F.patch(`users/${c.uid}`, { totp_enabled: false, totp_secret: null, totp_last: 0, totp_disabled_at: now(), updated_at: now() }, u._ut),
-      auditLog(admin, 'admin.2fa.disable', { targetType: 'user', targetId: c.uid }),
-    ]);
-    return { ok: true, enabled: false };
-  },
-  async 'admin/2fa/verify'(c) {
-    await need(c, ['admin'], { skip2fa: true });
-    const u = await F.get(c.env, `users/${c.uid}`);
-    if (!u?.totp_enabled) throw new HttpError(400, 'totp_not_enabled');
-    await totpGate(c);
-    const k = await totpUse(c.env, u, c.body.code);
-    const token = newId() + newId();
-    const exp = now() + 12 * 3600e3;
-    // M7: نشيل جلسات الأدمن المنتهية (بتتراكم) ونشفّر السر القديم (نص عادي) لو TOTP_ENC_KEY متحط
-    const up = { totp_last: k, ...(c.env.TOTP_ENC_KEY && !isSealed(u.totp_secret) ? { totp_secret: await sealSecret(c.env, u.totp_secret) } : {}) };
-    try { await F.run(c.env, [...(await tfaSessionDels(c.env, c.uid, false)), F.patch(`users/${c.uid}`, up, u._ut), F.set(`admin_2fa/${token}`, { token, uid: c.uid, exp, at: now() })]); }
-    catch (e) { if (e.code === 'conflict') throw new HttpError(409, 'conflict'); throw e; }
-    return { token, exp };
-  },
-
   // ---------- نسخة احتياطية: تصدير البيانات (JSON) — للأدمن فقط. يدوي (التلقائي محتاج Blaze) ----------
   async 'admin/export'(c) {
     const admin = await need(c, ['admin']);

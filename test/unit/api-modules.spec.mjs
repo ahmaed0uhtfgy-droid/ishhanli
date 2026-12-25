@@ -17,7 +17,7 @@ describe('ملفات مسارات الـAPI', () => {
       }
     }
     expect(dup).toEqual([]);
-    expect(seen.size).toBeGreaterThanOrEqual(150);
+    expect(seen.size).toBeGreaterThanOrEqual(140);
   });
   it('helpers.js ما بيستوردش من ملفات المسارات (مفيش دوائر)', () => {
     const src = readFileSync('functions/_lib/api/helpers.js', 'utf8');

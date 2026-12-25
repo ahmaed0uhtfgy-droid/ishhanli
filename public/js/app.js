@@ -70,32 +70,7 @@ const parseHash = () => {
 const go = (path) => { location.hash = '#' + path; };
 const LP_IDS = new Set(['top', 'how', 'services', 'price', 'trust', 'faq', 'contact']); // روابط الصفحة الرئيسية الداخلية (#/how …)
 
-// ---------- التحقق بخطوتين للأدمن (TOTP) ----------
-function askTotp() {
-  return new Promise((resolve) => {
-    const { el, close } = openModal(html`<div class="stack">
-      <h3>${t('admin.twofa.title')}</h3><p class="hint">${t('admin.twofa.hint')}</p>
-      <label class="f">${t('admin.twofa.code')}<input id="tc" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000"></label>
-      <p class="err" id="terr" role="alert"></p>
-      <div class="row"><button class="btn primary" id="tok" type="button">${t('common.confirm')}</button><button class="btn ghost" id="tlogout" type="button">${t('nav.logout')}</button></div></div>`);
-    const ok = $('#tok', el), inp = $('#tc', el), err = $('#terr', el);
-    inp.focus();
-    ok.addEventListener('click', () => busy(ok, async () => {
-      try { const r = await api('admin/2fa/verify', { code: inp.value.trim() }); twofa.set(r.token); close(); resolve(true); }
-      catch (e) { err.textContent = e.code === 'totp_bad_code' ? t('admin.twofa.bad') : errMsg(e); }
-    }));
-    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok.click(); });
-    $('#tlogout', el).addEventListener('click', async () => { close(); await unregisterPush(); await signOut(auth); go('/'); resolve(false); }); // نفس doLogout: نفصل الجهاز عن الإشعارات قبل الخروج
-  });
-}
-async function ensureAdmin2fa() {
-  let s;
-  try { s = await api('admin/2fa/status'); } catch { return true; } // لو فشلت الحالة نفسها نكمّل؛ الـAPI هيرفض لو التحقق مطلوب
-  if (s.required && !s.enabled) { toast(t('admin.2fa.required'), true); go('/account'); return false; } // الأدمن مطلوب منه يفعّل التحقق بخطوتين الأول (من صفحة الحساب)
-  if (!s.enabled || s.verified) return true;
-  return await askTotp();
-}
-window.addEventListener('app:2fa-required', async () => { if (await askTotp()) route(); });
+async function ensureAdmin2fa() { return true; } // التحقق بخطوتين اتشال
 
 // ===== صندوق الإشعارات (الجرس) =====
 const inbox = { items: [], unread: 0, total: null, open: false, menu: false, seen: null };

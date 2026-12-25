@@ -120,11 +120,6 @@ export function renderAccount(el) {
         </form>
       </div>
 
-      ${p.role === 'admin' ? html`<div class="card stack">
-        <h2>${t('account.twofa')}</h2>
-        <p class="hint">${t('account.twofaHint')}</p>
-        <div id="tfaBody">${spinner()}</div>
-      </div>` : ''}
 
       ${state.settings?.referralEnabled && p.referralCode ? html`<div class="card stack">
         <h2>${t('account.referral')}</h2>
@@ -232,42 +227,6 @@ export function renderAccount(el) {
       } catch (er) { err.textContent = errMsg(er); }
     });
   });
-
-  // التحقق بخطوتين (TOTP) — للأدمن فقط
-  const tfaBody = $('#tfaBody', el);
-  if (tfaBody) {
-    const drawTfa = (st) => {
-      if (!st || !st.enabled) {
-        render(tfaBody, html`<p class="muted">${t('account.twofaOff')}</p>
-          <button class="btn primary" id="tfaOn" type="button">${t('account.twofaEnable')}</button>`);
-        $('#tfaOn', tfaBody).addEventListener('click', () => busy($('#tfaOn', tfaBody), async () => {
-          const r = await api('admin/2fa/setup', {});
-          render(tfaBody, html`<p class="hint">${t('account.twofaScan')}</p>
-            <label class="f">${t('account.twofaSecret')}<input readonly dir="ltr" value="${r.secret}"></label>
-            <div class="row"><button class="btn ghost sm" id="tsecopy" type="button">${t('account.twofaCopy')}</button></div>
-            <p class="hint small" dir="ltr" style="word-break:break-all">${r.otpauth}</p>
-            <label class="f">${t('account.twofaEnterCode')}<input id="tfaCode" inputmode="numeric" maxlength="6" placeholder="000000"></label>
-            <p class="err" id="tfaErr" role="alert"></p>
-            <button class="btn primary" id="tfaConfirm" type="button">${t('common.confirm')}</button>`);
-          $('#tsecopy', tfaBody).addEventListener('click', async () => { try { await navigator.clipboard.writeText(r.secret); toast(t('account.twofaCopied')); } catch { /* ignore */ } });
-          $('#tfaConfirm', tfaBody).addEventListener('click', () => busy($('#tfaConfirm', tfaBody), async () => {
-            try { await api('admin/2fa/enable', { code: $('#tfaCode', tfaBody).value.trim() }); toast(t('account.twofaOnMsg')); drawTfa({ enabled: true }); }
-            catch (e) { $('#tfaErr', tfaBody).textContent = e.code === 'totp_bad_code' ? t('admin.twofa.bad') : errMsg(e); }
-          }));
-        }));
-      } else {
-        render(tfaBody, html`<p class="ok">${t('account.twofaOnMsg')}</p>
-          <label class="f">${t('account.twofaEnterCode')}<input id="tfaCode" inputmode="numeric" maxlength="6" placeholder="000000"></label>
-          <p class="err" id="tfaErr" role="alert"></p>
-          <button class="btn ghost" id="tfaOff" type="button">${t('account.twofaDisable')}</button>`);
-        $('#tfaOff', tfaBody).addEventListener('click', () => busy($('#tfaOff', tfaBody), async () => {
-          try { await api('admin/2fa/disable', { code: $('#tfaCode', tfaBody).value.trim() }); twofa.clear(); toast(t('account.twofaOffMsg')); drawTfa({ enabled: false }); }
-          catch (e) { $('#tfaErr', tfaBody).textContent = e.code === 'totp_bad_code' ? t('admin.twofa.bad') : errMsg(e); }
-        }));
-      }
-    };
-    api('admin/2fa/status').then(drawTfa).catch((e) => render(tfaBody, html`<p class="hint">${errMsg(e)}</p>`));
-  }
 
   return () => {};
 }

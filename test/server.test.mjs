@@ -1145,51 +1145,11 @@ console.log('\n— الإلغاء برسوم والبلاغات والطوارئ
   check('تصدير مجموعة واحدة بس', !!cu.collections.users && !cu.collections.orders);
 }
 
-// ------------------ سجل الدخول + التحقق بخطوتين (TOTP) ------------------
+// ------------------ سجل الدخول ------------------
 {
-  const { totpCode } = await import('../functions/_lib/totp.js');
-  const call2fa = async (uid, route, body = {}, hdr = {}) => {
-    const req = new Request(`https://x.test/api/${route}`, { method: 'POST', headers: { Authorization: 'Bearer ' + (await idToken(uid)), ...hdr }, body: JSON.stringify(body) });
-    const bgTasks = [];
-    const res = await onRequest({ request: req, env, params: { route: route.split('/') }, waitUntil: (p) => bgTasks.push(p) });
-    const out = { ...(await res.json()), status: res.status };
-    await Promise.all(bgTasks);
-    return out;
-  };
-
-  // --- سجل الدخول ---
   await ok('تسجيل الدخول بيتسجّل', call('admin1', 'auth/login'));
   const lg = await ok('الأدمن يشوف سجل الدخول', call('admin1', 'admin/logins'));
   check('سجل الدخول فيه عملية admin1', lg.entries.some((e) => e.uid === 'admin1'));
-
-  // --- التحقق بخطوتين للأدمن ---
-  const st0 = await ok('حالة 2FA مبدئيًا', call('admin1', 'admin/2fa/status'));
-  check('2FA مقفول افتراضيًا', st0.enabled === false);
-  const setup = await ok('إعداد 2FA', call('admin1', 'admin/2fa/setup'));
-  check('فيه سرّ ورابط otpauth', typeof setup.secret === 'string' && setup.secret.length >= 16 && setup.otpauth.startsWith('otpauth://'));
-  const counter = Math.floor(Date.now() / 1000 / 30);
-  // كل عملية بكود بعدّاد أحدث من اللي قبله (منع إعادة استخدام الكود): enable بـ counter-1 ← verify بـ counter ← disable بـ counter+1
-  const codeA = await totpCode(setup.secret, counter - 1), code1 = await totpCode(setup.secret, counter), codeC = await totpCode(setup.secret, counter + 1);
-  check('الكود 6 أرقام', /^\d{6}$/.test(code1));
-  await bad('كود غلط ما بيفعّلش', call('admin1', 'admin/2fa/enable', { code: '000000' }), 400, 'totp_bad_code');
-  await ok('تفعيل 2FA بكود صح', call('admin1', 'admin/2fa/enable', { code: codeA }));
-  await bad('إعادة استخدام نفس الكود ممنوعة (replay)', call('admin1', 'admin/2fa/verify', { code: codeA }), 400, 'totp_bad_code');
-  await bad('كود أقدم من آخر كود متقبَّل ممنوع', call('admin1', 'admin/2fa/verify', { code: await totpCode(setup.secret, counter - 1) }), 400, 'totp_bad_code');
-  const st1 = await ok('الحالة بعد التفعيل', call('admin1', 'admin/2fa/status'));
-  check('2FA مفعّل وجلسة غير محقّقة', st1.enabled === true && st1.verified === false);
-
-  await bad('مسار أدمن بدون جلسة 2FA مرفوض', call('admin1', 'admin/audit'), 403, 'totp_required');
-  const ver = await ok('التحقق يرجّع توكن جلسة', call('admin1', 'admin/2fa/verify', { code: code1 }));
-  check('توكن جلسة صالح', typeof ver.token === 'string' && ver.token.length > 10);
-  const audit2 = await ok('مسار أدمن مع جلسة 2FA', call2fa('admin1', 'admin/audit', {}, { 'x-2fa': ver.token }));
-  check('رجع سجل العمليات', Array.isArray(audit2.entries));
-  await bad('توكن جلسة غلط مرفوض', call2fa('admin1', 'admin/audit', {}, { 'x-2fa': 'bogus' }), 403, 'totp_required');
-
-  await bad('إعادة استخدام كود الجلسة ممنوعة', call('admin1', 'admin/2fa/disable', { code: code1 }), 400, 'totp_bad_code');
-  await ok('إغلاق 2FA بكود صح', call('admin1', 'admin/2fa/disable', { code: codeC }));
-  const st2 = await ok('الحالة بعد الإغلاق', call('admin1', 'admin/2fa/status'));
-  check('2FA اتقفل تاني', st2.enabled === false);
-  await ok('مسار الأدمن رجع من غير جلسة', call('admin1', 'admin/audit'));
 }
 
 // ------------------ الحدّ المركزي للطلبات (Rate limit) ------------------
@@ -1347,11 +1307,6 @@ console.log('\n— الإلغاء برسوم والبلاغات والطوارئ
   const nul = await onRequest({ request: new Request('https://x.test/api/quote', { method: 'POST', headers: { Authorization: 'Bearer ' + good }, body: 'null' }), env, params: { route: ['quote'] } });
   check('جسم null/غلط ما بيوقعش السيرفر 500', nul.status !== 500);
 
-  // 4) حدّ محاولات كود التحقق بخطوتين
-  const env2 = { ...env, API_RATE_DISABLED: '0' };
-  await ok('إعداد 2FA', call('admin1', 'admin/2fa/setup', {}, env2));
-  for (let i = 0; i < 8; i++) await bad(`كود غلط ${i + 1}`, call('admin1', 'admin/2fa/enable', { code: '000000' }, env2), 400, 'totp_bad_code');
-  await bad('المحاولة التاسعة تتحظر', call('admin1', 'admin/2fa/enable', { code: '000000' }, env2), 429, 'too_many_attempts');
   FS.put('settings/pricing', { v: JSON.stringify({ autoApproveCustomers: false }) });
 }
 

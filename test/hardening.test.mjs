@@ -73,7 +73,7 @@ const EVIL = '</script><script>alert(1)</script>';
     check(`${k} مستخدم في القايمة`, app.includes(`t('${k}')`));
   }
   check('قايمة الحساب: لغة + مظهر + خط + معلومات', /data-set-lang/.test(app) && /data-set-theme/.test(app) && /id="fup"/.test(app) && /href="#\/privacy"/.test(app) && /href="#\/rules"/.test(app));
-  check('صف التحقق بخطوتين اتشال من القايمة (الميزة نفسها لسه في صفحة الحساب)', !/t\('menu\.tfa'\)/.test(app) && /tfaBody/.test(readFileSync(new URL('../public/js/pages/account.js', import.meta.url), 'utf8')));
+  check('صف التحقق بخطوتين مش في القايمة', !/t\('menu\.tfa'\)/.test(app));
   check('عناصر القايمة class منفصل (segp) مش .seg القديم', /class="segp"/.test(app) && !/class="seg"/.test(app) && /\.segp \{/.test(css));
   check('زرار الخروج على الشاشة العريضة: عرض كامل في القايمة', /\.menu-item\.danger \{[^}]*width: calc\(100% - 1\.8rem\)/.test(css));
   check('الإغلاق خارج القايمة بيستخدم composedPath (مش closest على عنصر اتشال)', /composedPath\(\)\.some/.test(app));
